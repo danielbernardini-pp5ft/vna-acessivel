@@ -196,7 +196,8 @@ def test_update_script_and_launch(tmp_path, monkeypatch):
     content = script.read_text(encoding="ascii")
     assert f'"{installer}" /S' in content
     assert f'if exist "{restart.resolve()}" start "" "{restart.resolve()}"' in content
-    assert "timeout /t 2" in content
+    assert "ping -n 3 127.0.0.1 >nul" in content
+    assert "ping -n 4 127.0.0.1 >nul" in content
 
     calls = {}
 

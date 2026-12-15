@@ -39,7 +39,7 @@ O projeto foi pensado inicialmente para o NanoVNA-H4. Outros modelos da família
 
 ### Instalador pronto
 
-O instalador fica em `dist\VNA-Acessivel-Setup-0.2.1.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
+O instalador fica em `dist\VNA-Acessivel-Setup-0.2.2.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
 
 Também é possível baixar o instalador na página de Releases do GitHub:
 https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
@@ -47,7 +47,7 @@ https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
 Para instalar sem interação pela linha de comando:
 
 ```powershell
-& ".\dist\VNA-Acessivel-Setup-0.2.1.exe" /S
+& ".\dist\VNA-Acessivel-Setup-0.2.2.exe" /S
 ```
 
 ### Executável portátil
@@ -98,7 +98,7 @@ Depois de gerar o executável portátil e com o NSIS instalado:
 makensis installer\vna_acessivel.nsi
 ```
 
-O resultado é `dist\VNA-Acessivel-Setup-0.2.1.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
+O resultado é `dist\VNA-Acessivel-Setup-0.2.2.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
 
 ## Conexão USB serial
 
@@ -125,7 +125,7 @@ O programa verifica atualizações no GitHub Releases do repositório `danielber
 - Você também pode verificar manualmente pelo menu **Ferramentas > Verificar atualizações...** ou pelo botão **Verificar atualizações** na aba **Ferramentas**.
 - Sem internet ou se a consulta falhar, o programa continua funcionando normalmente e registra o aviso no log.
 - Ao executar pelo código-fonte, a verificação automática não é feita; a verificação manual baixa o instalador, mas não fecha o programa.
-- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.2.1.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
+- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.2.2.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
 
 ## Calibração
 

@@ -217,8 +217,9 @@ def create_update_script(
     script = installer.with_suffix(".cmd")
     lines = [
         "@echo off",
-        "timeout /t 2 /nobreak >nul",
+        "ping -n 3 127.0.0.1 >nul",
         f'start "" /wait "{installer}" /S',
+        "ping -n 4 127.0.0.1 >nul",
     ]
     if restart_executable is not None:
         restart = Path(restart_executable).resolve()
