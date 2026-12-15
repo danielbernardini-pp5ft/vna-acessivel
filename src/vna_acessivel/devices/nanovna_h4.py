@@ -1,0 +1,506 @@
+from __future__ import annotations
+
+import functools
+import re
+import threading
+
+from .base import (
+    Device,
+    DeviceError,
+    OperationCancelled,
+    ProgressCallback,
+    Transport,
+    TransportError,
+    TransportTimeout,
+)
+from ..domain.calculations import sort_points
+from ..domain.models import (
+    DeviceCapabilities,
+    DeviceInfo,
+    SweepConfig,
+    SweepPoint,
+)
+
+PROMPT = b"ch>"
+DEFAULT_TIMEOUT = 3.0
+CAL_TIMEOUT = 10.0
+
+_MULTIPLIERS = {
+    "": 1.0,
+    "k": 1e3,
+    "m": 1e6,
+    "g": 1e9,
+}
+
+
+def _serialized(method):
+    """Executa operações do driver uma por vez no mesmo transporte."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
+class NanoVNAH4(Device):
+    name = "NanoVNA-H4"
+
+    def __init__(self, transport: Transport, default_timeout: float = DEFAULT_TIMEOUT):
+        self.transport = transport
+        self.default_timeout = default_timeout
+        self._info = DeviceInfo()
+        self._capabilities = DeviceCapabilities()
+        self._connected = False
+        self._lock = threading.RLock()
+
+    @property
+    def capabilities(self) -> DeviceCapabilities:
+        return self._capabilities
+
+    @property
+    def info(self) -> DeviceInfo:
+        return self._info
+
+    def connect(self) -> DeviceInfo:
+        self.transport.open()
+        self._connected = True
+        try:
+            self._info = self.identify()
+        except Exception:
+            self._connected = False
+            try:
+                self.transport.close()
+            except Exception:
+                pass
+            raise
+        return self._info
+
+    def disconnect(self) -> None:
+        self._connected = False
+        try:
+            self.transport.close()
+        except Exception:
+            pass
+
+    @_serialized
+    def identify(self) -> DeviceInfo:
+        info_text = self._command("info")
+        try:
+            version_text = self._command("version")
+        except (DeviceError, TransportError):
+            version_text = ""
+        try:
+            help_text = self._command("help")
+        except (DeviceError, TransportError):
+            help_text = ""
+        current_sweep = ""
+        try:
+            current_sweep = self._command("sweep")
+        except (DeviceError, TransportError):
+            current_sweep = ""
+        try:
+            serial_number = self._command("SN")
+        except (DeviceError, TransportError):
+            serial_number = ""
+        if "not recognised" in serial_number.lower():
+            serial_number = ""
+
+        model = self._parse_model(info_text) or "desconhecido"
+        firmware = self._first_line(version_text) or "desconhecido"
+        self._info = DeviceInfo(
+            model=model,
+            firmware=firmware,
+            serial=self._parse_serial(serial_number),
+            info_text=info_text,
+            help_text=help_text,
+            identified=bool(info_text or version_text),
+        )
+        self._capabilities = self._build_capabilities(info_text, help_text, current_sweep)
+        return self._info
+
+    @_serialized
+    def scan(
+        self,
+        config: SweepConfig,
+        progress: ProgressCallback | None = None,
+        cancel: threading.Event | None = None,
+    ) -> list[SweepPoint]:
+        if not self._connected:
+            raise DeviceError("Conecte o equipamento antes de iniciar a varredura.")
+        self._validate_config(config)
+        self._check_cancel(cancel)
+        if progress:
+            progress(
+                "Iniciando varredura de "
+                f"{config.start_hz / 1e6:.6f} MHz a {config.stop_hz / 1e6:.6f} MHz "
+                f"com {config.points} pontos."
+            )
+        errors: list[str] = []
+        points: list[SweepPoint] | None = None
+        if self._capabilities.supports_scan:
+            try:
+                points = self._scan_ascii(config, cancel)
+            except OperationCancelled:
+                raise
+            except DeviceError as exc:
+                errors.append(str(exc))
+        if points is None:
+            try:
+                points = self._sweep_and_data(config, cancel)
+            except OperationCancelled:
+                raise
+            except DeviceError as exc:
+                errors.append(str(exc))
+        if points is None:
+            detail = "; ".join(errors) if errors else "resposta inválida"
+            raise DeviceError(f"Não foi possível concluir a varredura: {detail}")
+        self._check_cancel(cancel)
+        if len(points) != config.points:
+            raise DeviceError(
+                "Varredura incompleta: recebidos "
+                f"{len(points)} de {config.points} pontos. "
+                "O resultado não foi aceito como medição válida."
+            )
+        points = sort_points(points)
+        if progress:
+            progress(f"Varredura concluída com {len(points)} pontos.")
+        return points
+
+    @_serialized
+    def read_cal_status(self) -> str:
+        return self._command("cal")
+
+    @_serialized
+    def cal_reset(self) -> str:
+        """Redefine o estado atual de calibração."""
+        return self._command("cal reset")
+
+    @_serialized
+    def cal_open(self) -> str:
+        """Coleta o padrão OPEN (S11, CH0)."""
+        return self._command("cal open", max(self.default_timeout, CAL_TIMEOUT))
+
+    @_serialized
+    def cal_short(self) -> str:
+        """Coleta o padrão SHORT (S11, CH0)."""
+        return self._command("cal short", max(self.default_timeout, CAL_TIMEOUT))
+
+    @_serialized
+    def cal_load(self) -> str:
+        """Coleta o padrão LOAD de 50 ohms (S11, CH0)."""
+        return self._command("cal load", max(self.default_timeout, CAL_TIMEOUT))
+
+    @_serialized
+    def cal_thru(self) -> str:
+        """Coleta o padrão THRU (S21, CH0-CH1)."""
+        return self._command("cal thru", max(self.default_timeout, CAL_TIMEOUT))
+
+    @_serialized
+    def cal_isolation(self) -> str:
+        """Coleta o padrão ISOLN/ISOLATION (S21, carga em CH1)."""
+        return self._command("cal isoln", max(self.default_timeout, CAL_TIMEOUT))
+
+    @_serialized
+    def cal_done(self) -> str:
+        """Calcula os termos de erro e finaliza a calibração."""
+        return self._command("cal done", max(self.default_timeout, CAL_TIMEOUT))
+
+    @_serialized
+    def cal_on(self) -> str:
+        """Habilita a correção de calibração."""
+        return self._command("cal on")
+
+    @_serialized
+    def cal_off(self) -> str:
+        """Desabilita a correção de calibração."""
+        return self._command("cal off")
+
+    @_serialized
+    def save_calibration(self, slot: int) -> str:
+        """Salva a calibração atual em um slot de memória (0-4)."""
+        if not 0 <= slot <= 4:
+            raise DeviceError("O slot de calibração deve estar entre 0 e 4.")
+        return self._command(f"save {slot}")
+
+    @_serialized
+    def load_calibration(self, slot: int) -> str:
+        """Recupera uma calibração salva de um slot de memória (0-4)."""
+        if not 0 <= slot <= 4:
+            raise DeviceError("O slot de calibração deve estar entre 0 e 4.")
+        return self._command(f"recall {slot}")
+
+    @_serialized
+    def apply_sweep_config(self, config: SweepConfig) -> str:
+        """Envia a faixa de frequência ao equipamento (comando sweep)."""
+        if not self._connected:
+            raise DeviceError("Conecte o equipamento antes de aplicar a faixa de frequência.")
+        self._validate_config(config)
+        return self._command(f"sweep {config.start_hz} {config.stop_hz} {config.points}")
+
+    @_serialized
+    def diagnostic_command(self, command: str, timeout: float | None = None) -> str:
+        return self._command(command, timeout)
+
+    def _validate_config(self, config: SweepConfig) -> None:
+        capabilities = self._capabilities
+        if capabilities.min_frequency_hz is not None:
+            if config.start_hz < capabilities.min_frequency_hz:
+                raise DeviceError(
+                    "A frequência inicial está abaixo do limite detectado do equipamento "
+                    f"({capabilities.min_frequency_hz / 1e6:.6f} MHz)."
+                )
+        if capabilities.max_frequency_hz is not None:
+            if config.stop_hz > capabilities.max_frequency_hz:
+                raise DeviceError(
+                    "A frequência final está acima do limite detectado do equipamento "
+                    f"({capabilities.max_frequency_hz / 1e6:.6f} MHz)."
+                )
+        if config.points < capabilities.min_points:
+            raise DeviceError(
+                f"A quantidade de pontos deve ser pelo menos {capabilities.min_points}."
+            )
+        if capabilities.max_points is not None and config.points > capabilities.max_points:
+            raise DeviceError(
+                "A quantidade de pontos excede o máximo detectado de "
+                f"{capabilities.max_points}."
+            )
+
+    def _scan_ascii(
+        self, config: SweepConfig, cancel: threading.Event | None
+    ) -> list[SweepPoint]:
+        timeout = max(3.0, 0.01 * config.points + 2.0)
+        response = self._command(
+            f"scan {config.start_hz} {config.stop_hz} {config.points} 7",
+            timeout,
+        )
+        self._check_cancel(cancel)
+        lines = [line for line in response.splitlines() if line.strip()]
+        if not lines:
+            raise DeviceError("O equipamento não retornou pontos para a varredura.")
+        points: list[SweepPoint] = []
+        for line in lines:
+            tokens = line.replace(",", " ").split()
+            if len(tokens) == 1 and not _looks_numeric(tokens[0]):
+                raise DeviceError(f"Resposta do equipamento: {line.strip()}")
+            if len(tokens) < 3:
+                raise DeviceError(
+                    "Formato de resposta da varredura não reconhecido."
+                )
+            try:
+                frequency = int(float(tokens[0]))
+                s11 = complex(float(tokens[1]), float(tokens[2]))
+                s21 = (
+                    complex(float(tokens[3]), float(tokens[4]))
+                    if len(tokens) >= 5
+                    else None
+                )
+            except ValueError as exc:
+                raise DeviceError(
+                    "Formato numérico inválido na resposta da varredura."
+                ) from exc
+            points.append(SweepPoint(frequency, s11, s21))
+        return points
+
+    def _sweep_and_data(
+        self, config: SweepConfig, cancel: threading.Event | None
+    ) -> list[SweepPoint]:
+        self._command(f"sweep {config.start_hz} {config.stop_hz} {config.points}")
+        self._check_cancel(cancel)
+        frequency_response = self._command("frequencies", max(3.0, config.points * 0.02))
+        frequencies: list[int] = []
+        for line in frequency_response.splitlines():
+            tokens = line.replace(",", " ").split()
+            if not tokens:
+                continue
+            try:
+                frequencies.append(int(float(tokens[0])))
+            except ValueError as exc:
+                raise DeviceError(
+                    f"Resposta de frequências inválida: {line.strip()}"
+                ) from exc
+        data_response = self._command("data 0", max(3.0, config.points * 0.02))
+        gammas: list[complex] = []
+        for line in data_response.splitlines():
+            tokens = line.replace(",", " ").split()
+            if not tokens:
+                continue
+            if len(tokens) < 2:
+                raise DeviceError(f"Resposta de dados inválida: {line.strip()}")
+            try:
+                gammas.append(complex(float(tokens[0]), float(tokens[1])))
+            except ValueError as exc:
+                raise DeviceError(
+                    f"Resposta de dados inválida: {line.strip()}"
+                ) from exc
+        self._check_cancel(cancel)
+        if len(frequencies) != config.points:
+            raise DeviceError(
+                f"O equipamento retornou {len(frequencies)} frequências "
+                f"para {config.points} pontos."
+            )
+        if len(gammas) != len(frequencies):
+            raise DeviceError(
+                f"O equipamento retornou {len(gammas)} amostras "
+                f"para {len(frequencies)} frequências."
+            )
+        return [SweepPoint(f, g) for f, g in zip(frequencies, gammas)]
+
+    @_serialized
+    def _command(self, command: str, timeout: float | None = None) -> str:
+        try:
+            self.transport.reset_input_buffer()
+            self.transport.write((command + "\r").encode("ascii"))
+            raw = self.transport.read_until(PROMPT, timeout or self.default_timeout)
+        except TransportTimeout as exc:
+            raise DeviceError(str(exc)) from exc
+        except TransportError as exc:
+            self._connected = False
+            raise DeviceError(str(exc)) from exc
+        text = raw.decode("ascii", errors="replace").replace("\r", "\n")
+        lines: list[str] = []
+        for line in text.split("\n"):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("ch>"):
+                continue
+            if stripped == command:
+                continue
+            lines.append(stripped)
+        return "\n".join(lines)
+
+    def _build_capabilities(
+        self, info_text: str, help_text: str, current_sweep: str
+    ) -> DeviceCapabilities:
+        min_frequency, max_frequency = self._parse_frequency_range(info_text)
+        supports_scan = bool(re.search(r"\bscan\b", help_text))
+        supports_cal = bool(re.search(r"\bcal\b", help_text))
+        supports_s21 = supports_scan
+        notes: list[str] = []
+        min_points = 2
+        max_points = None
+        validated = False
+        hint = getattr(self.transport, "capabilities_hint", None)
+        if hint is not None:
+            min_frequency = hint.min_frequency_hz or min_frequency
+            max_frequency = hint.max_frequency_hz or max_frequency
+            min_points = hint.min_points
+            max_points = hint.max_points
+            supports_scan = hint.supports_scan
+            supports_cal = hint.supports_cal_status
+            supports_s21 = hint.supports_s21
+            validated = hint.validated
+            notes.extend(hint.notes)
+        else:
+            notes.append(
+                "Limite máximo de pontos não confirmado; valide com o firmware instalado."
+            )
+        if min_frequency is None:
+            notes.append("Faixa mínima não identificada no texto do equipamento.")
+        if max_frequency is None:
+            notes.append("Faixa máxima não identificada no texto do equipamento.")
+        return DeviceCapabilities(
+            min_frequency_hz=min_frequency,
+            max_frequency_hz=max_frequency,
+            min_points=min_points,
+            max_points=max_points,
+            supports_scan=supports_scan,
+            supports_s21=supports_s21,
+            supports_cal_status=supports_cal,
+            validated=validated,
+            notes=tuple(notes),
+        )
+
+    @staticmethod
+    def _parse_model(info_text: str) -> str | None:
+        match = re.search(r"Model\s*:\s*(.+)", info_text, re.IGNORECASE)
+        if not match:
+            match = re.search(r"Board\s*:\s*(.+)", info_text, re.IGNORECASE)
+        return match.group(1).strip() if match else None
+
+    @staticmethod
+    def _parse_serial(text: str) -> str:
+        for line in text.splitlines():
+            candidate = line.strip()
+            if not candidate:
+                continue
+            lower = candidate.lower()
+            if any(
+                token in lower
+                for token in (
+                    "not recognised",
+                    "not recognized",
+                    "not supported",
+                    "unknown",
+                    "error",
+                    "usage",
+                )
+            ):
+                return ""
+            if ":" in candidate:
+                candidate = candidate.split(":", 1)[1].strip()
+            return candidate
+        return ""
+
+    @staticmethod
+    def _parse_frequency_range(info_text: str) -> tuple[int | None, int | None]:
+        for line in info_text.splitlines():
+            if "freq" not in line.lower():
+                continue
+            content = line.split(":", 1)[1] if ":" in line else line
+            parts = re.split(
+                r"\s*~\s*|\s+a\s+|\s+to\s+|\s+-\s+", content, maxsplit=1
+            )
+            if len(parts) != 2:
+                compact = re.match(
+                    r"\s*([0-9]+(?:[.,][0-9]+)?\s*[kKmMgG]?(?:hz)?)"
+                    r"\s*-\s*"
+                    r"([0-9]+(?:[.,][0-9]+)?\s*[kKmMgG]?(?:hz)?)",
+                    content,
+                    re.IGNORECASE,
+                )
+                if not compact:
+                    continue
+                parts = [compact.group(1), compact.group(2)]
+            start = _parse_frequency_token(parts[0])
+            stop = _parse_frequency_token(parts[1])
+            if start is not None and stop is not None:
+                if start > stop:
+                    start, stop = stop, start
+                return int(start), int(stop)
+        return None, None
+
+    @staticmethod
+    def _first_line(text: str) -> str | None:
+        for line in text.splitlines():
+            if line.strip():
+                return line.strip()
+        return None
+
+    @staticmethod
+    def _check_cancel(cancel: threading.Event | None) -> None:
+        if cancel is not None and cancel.is_set():
+            raise OperationCancelled("Operação cancelada pelo usuário.")
+
+
+def _looks_numeric(token: str) -> bool:
+    try:
+        float(token)
+        return True
+    except ValueError:
+        return False
+
+
+def _parse_frequency_token(token: str) -> float | None:
+    match = re.search(
+        r"([0-9]+(?:[.,][0-9]+)?)\s*([kKmMgG]?)\s*(?:hz)?",
+        token.strip(),
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    value = float(match.group(1).replace(",", "."))
+    unit = match.group(2).lower()
+    return value * _MULTIPLIERS.get(unit, 1.0)

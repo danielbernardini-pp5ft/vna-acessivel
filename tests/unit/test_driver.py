@@ -1,0 +1,245 @@
+import threading
+
+import pytest
+
+from vna_acessivel.devices.base import DeviceError, OperationCancelled
+from vna_acessivel.devices.nanovna_h4 import NanoVNAH4
+from vna_acessivel.devices.transports import FakeTransport, synthetic_s11
+from vna_acessivel.domain.models import SweepConfig
+
+
+def connected_driver(**kwargs):
+    transport = FakeTransport(**kwargs)
+    driver = NanoVNAH4(transport)
+    info = driver.connect()
+    return transport, driver, info
+
+
+def test_connect_identifies_simulated_device():
+    transport, driver, info = connected_driver()
+    assert "NanoVNA-H4" in info.model
+    assert info.firmware == "1.2.44-sim"
+    assert info.serial == "SIM0001"
+    assert info.identified
+    capabilities = driver.capabilities
+    assert capabilities.min_frequency_hz == 50_000
+    assert capabilities.max_frequency_hz == 1_500_000_000
+    assert capabilities.max_points == 201
+    assert capabilities.supports_scan
+    assert capabilities.supports_cal_status
+    assert not capabilities.validated
+
+
+def test_scan_returns_points_and_resonance():
+    transport, driver, _ = connected_driver()
+    points = driver.scan(SweepConfig(76_000_000, 108_000_000, 101))
+    assert len(points) == 101
+    assert points[0].frequency_hz == 76_000_000
+    assert points[-1].frequency_hz == 108_000_000
+    for point in points:
+        expected = synthetic_s11(point.frequency_hz)
+        assert point.s11.real == pytest.approx(expected.real, abs=1e-5)
+        assert point.s11.imag == pytest.approx(expected.imag, abs=1e-5)
+    best = min(points, key=lambda point: abs(point.s11))
+    assert abs(best.frequency_hz - 100_000_000) < 2_000_000
+    assert any(call.startswith("scan ") for call in transport.calls)
+
+
+def test_scan_falls_back_to_sweep_and_data():
+    transport, driver, _ = connected_driver(
+        error_commands={"scan": "Command not recognised."}
+    )
+    points = driver.scan(SweepConfig(90_000_000, 110_000_000, 21))
+    assert len(points) == 21
+    calls = transport.calls
+    assert any(call.startswith("sweep 90000000 110000000 21") for call in calls)
+    assert "frequencies" in calls
+    assert "data 0" in calls
+
+
+def test_scan_rejects_incomplete_data():
+    transport, driver, _ = connected_driver(
+        error_commands={"scan": "Command not recognised.", "data 0": "erro"}
+    )
+    with pytest.raises(DeviceError):
+        driver.scan(SweepConfig(76_000_000, 108_000_000, 101))
+
+
+def test_scan_rejects_points_outside_capabilities():
+    _, driver, _ = connected_driver()
+    with pytest.raises(DeviceError):
+        driver.scan(SweepConfig(76_000_000, 108_000_000, 5))
+    with pytest.raises(DeviceError):
+        driver.scan(SweepConfig(10_000, 108_000_000, 21))
+    with pytest.raises(DeviceError):
+        driver.scan(SweepConfig(76_000_000, 2_000_000_000, 21))
+
+
+def test_scan_can_be_cancelled_before_start():
+    _, driver, _ = connected_driver()
+    event = threading.Event()
+    event.set()
+    with pytest.raises(OperationCancelled):
+        driver.scan(SweepConfig(76_000_000, 108_000_000, 21), cancel=event)
+
+
+def test_connect_timeout_raises_device_error():
+    transport = FakeTransport(fail_commands=("info",))
+    driver = NanoVNAH4(transport)
+    with pytest.raises(DeviceError):
+        driver.connect()
+    assert not transport.is_open
+
+
+def test_read_cal_status():
+    _, driver, _ = connected_driver()
+    assert "cal'ed" in driver.read_cal_status()
+
+
+def test_driver_parses_frequency_tokens():
+    from vna_acessivel.devices.nanovna_h4 import _parse_frequency_token
+
+    assert _parse_frequency_token("50k") == pytest.approx(50_000)
+    assert _parse_frequency_token("1.5GHz") == pytest.approx(1_500_000_000)
+    assert _parse_frequency_token("1,5 GHz") == pytest.approx(1_500_000_000)
+    assert _parse_frequency_token("300000000") == pytest.approx(300_000_000)
+
+
+def test_driver_parses_info_text_without_simulator_hint():
+    info = (
+        "Model:        NanoVNA-H4\n"
+        "Frequency:    50k ~ 1.5GHz\n"
+        "Build time:   09 Dec 2026 - 12:00:00"
+    )
+    assert NanoVNAH4._parse_model(info) == "NanoVNA-H4"
+    assert NanoVNAH4._parse_frequency_range(info) == (50_000, 1_500_000_000)
+
+
+def test_driver_parses_model_from_board_line():
+    info = (
+        "Board: NanoVNA-H 4\n"
+        "Version: 1.2.44\n"
+    )
+    assert NanoVNAH4._parse_model(info) == "NanoVNA-H 4"
+
+
+def test_driver_parses_frequency_range_with_hyphen():
+    info = "Frequency: 50k-1.5GHz"
+    assert NanoVNAH4._parse_frequency_range(info) == (50_000, 1_500_000_000)
+
+
+def test_driver_parses_frequency_range_with_word_separator():
+    info = "Frequency: 50k a 1.5 GHz"
+    assert NanoVNAH4._parse_frequency_range(info) == (50_000, 1_500_000_000)
+
+
+def test_driver_ignores_invalid_serial_number():
+    transport, driver, info = connected_driver(
+        error_commands={"SN": "Command not recognised."}
+    )
+    assert info.serial == ""
+
+
+def test_real_like_capabilities_do_not_invent_max_points():
+    class RealLikeTransport(FakeTransport):
+        def __init__(self):
+            super().__init__()
+            self.capabilities_hint = None
+
+    transport = RealLikeTransport()
+    driver = NanoVNAH4(transport)
+    info = driver.connect()
+    capabilities = driver.capabilities
+    assert info.model == "NanoVNA-H4 (simulado)"
+    assert capabilities.min_frequency_hz == 50_000
+    assert capabilities.max_frequency_hz == 1_500_000_000
+    assert capabilities.min_points == 2
+    assert capabilities.max_points is None
+    assert capabilities.supports_scan
+    assert not capabilities.validated
+    points = driver.scan(SweepConfig(76_000_000, 108_000_000, 21))
+    assert len(points) == 21
+
+
+def test_scan_after_disconnect_raises_understandable_error():
+    transport, driver, _ = connected_driver()
+    transport.simulate_disconnect()
+    with pytest.raises(DeviceError):
+        driver.scan(SweepConfig(76_000_000, 108_000_000, 21))
+    assert not driver._connected
+
+
+def test_driver_does_not_invent_model_when_info_is_empty():
+    transport, driver, info = connected_driver(error_commands={"info": ""})
+    assert info.model == "desconhecido"
+    assert info.identified
+    assert info.firmware == "1.2.44-sim"
+
+
+def test_driver_serializes_operations():
+    import time
+
+    class SlowScanTransport(FakeTransport):
+        def __init__(self):
+            super().__init__()
+            self.scan_started = threading.Event()
+
+        def write(self, data: bytes) -> None:
+            if data.strip().startswith(b"scan "):
+                self.scan_started.set()
+                time.sleep(0.2)
+            super().write(data)
+
+    transport = SlowScanTransport()
+    driver = NanoVNAH4(transport)
+    driver.connect()
+    errors: list[BaseException] = []
+    results: list[int] = []
+
+    def run_scan() -> None:
+        try:
+            results.append(
+                len(driver.scan(SweepConfig(76_000_000, 108_000_000, 21)))
+            )
+        except BaseException as exc:
+            errors.append(exc)
+
+    def run_diagnostic() -> None:
+        try:
+            driver.diagnostic_command("info")
+        except BaseException as exc:
+            errors.append(exc)
+
+    first = threading.Thread(target=run_scan)
+    second = threading.Thread(target=run_diagnostic)
+    first.start()
+    assert transport.scan_started.wait(5)
+    second.start()
+    time.sleep(0.05)
+    assert transport.calls.count("info") == 1
+    first.join(10)
+    second.join(10)
+    assert not errors
+    assert results == [21]
+    assert transport.calls.count("info") == 2
+
+
+
+
+def test_driver_detects_scan_command_in_single_line_help():
+    class RealLikeHelpTransport(FakeTransport):
+        def __init__(self):
+            super().__init__(
+                error_commands={
+                    "help": "Commands: scan scan_bin data frequencies sweep save recall"
+                }
+            )
+            self.capabilities_hint = None
+
+    transport = RealLikeHelpTransport()
+    driver = NanoVNAH4(transport)
+    driver.connect()
+    assert driver.capabilities.supports_scan
+    points = driver.scan(SweepConfig(144_000_000, 148_000_000, 5))
+    assert len(points) == 5
+    assert any(call.startswith("scan ") for call in transport.calls)

@@ -1,0 +1,33 @@
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Cache Python e ferramentas
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.spec
+
+# Arquivos temporários e locais
+*.log
+pytest_out.log
+_tmp*/
+tmp/
+.env
+.env.*
+*.pem
+*.key
+*.token
+
+# Dados locais e medições exportadas
+settings.json
+*.s1p
+*.s2p
+*.csv
+*.txt

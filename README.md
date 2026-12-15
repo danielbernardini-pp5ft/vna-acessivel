@@ -1,0 +1,212 @@
+# VNA Acessível
+
+Aplicativo Windows com interface gráfica acessível para operar o NanoVNA-H4 com teclado e leitor de tela NVDA. O programa permite conectar ao instrumento, calibrar, medir antenas e transmissão S21, analisar resultados e exportar dados.
+
+## Objetivo
+
+Oferecer uma forma simples e acessível de usar um analisador de antenas NanoVNA, sem depender de interface visual, mouse ou aplicativos externos. Todos os controles têm nomes acessíveis e a operação principal pode ser feita por teclado.
+
+## Equipamento suportado
+
+- **NanoVNA-H4**, firmware 1.2.44 validado em hardware real.
+- Comunicação por USB serial (por exemplo, `COM5`).
+- Também inclui um **simulador** interno para testes sem aparelho (`--sim`).
+
+O projeto foi pensado inicialmente para o NanoVNA-H4. Outros modelos da família NanoVNA podem funcionar se usarem comandos compatíveis, mas não foram validados.
+
+## Requisitos de instalação
+
+### Para usar o executável
+
+- Windows 10 ou Windows 11 (64 bits).
+- Não é necessário ter Python instalado.
+- Conexão USB com o NanoVNA-H4.
+
+### Para executar pelo código-fonte
+
+- Python 3.13 (testado com 3.13.12; mínimo declarado 3.10).
+- Dependências principais:
+  - `wxPython>=4.2,<5` (validado com 4.3.1)
+  - `pyserial>=3.5,<4` (validado com 3.5)
+- Para desenvolvimento e testes:
+  - `pytest>=8`
+  - `pywinauto>=0.6.9` (testes de interface e fala do NVDA)
+  - `pyinstaller>=6,<7` (geração do executável)
+
+## Instalação e execução
+
+### Executável pronto
+
+O executável ficará em `dist\VNA Acessivel.exe` após a compilação. Basta dar dois cliques ou executar pelo Prompt de Comando/PowerShell:
+
+```powershell
+& ".\dist\VNA Acessivel.exe"
+```
+
+O programa não abre janela de console. Para conectar automaticamente a uma porta serial:
+
+```powershell
+& ".\dist\VNA Acessivel.exe" --port COM5
+```
+
+Para abrir com o simulador (sem aparelho):
+
+```powershell
+& ".\dist\VNA Acessivel.exe" --sim
+```
+
+### Pelo código-fonte
+
+```powershell
+pip install -e ".[dev]"
+python -m vna_acessivel.main
+# ou
+python -m vna_acessivel.main --port COM5
+# ou, sem hardware
+python -m vna_acessivel.main --sim
+```
+
+### Como gerar o executável
+
+```powershell
+pip install -e ".[build]"
+pyinstaller --noconfirm --clean --onefile --windowed --name "VNA Acessivel" --paths src --workpath build --distpath dist --specpath build vna_acessivel_launcher.py
+```
+
+O resultado é um único arquivo `dist\VNA Acessivel.exe` (aproximadamente 16 MB).
+
+## Conexão USB serial
+
+1. Conecte o NanoVNA-H4 ao Windows por USB.
+2. Abra o programa e vá à aba **Equipamento**.
+3. Selecione a porta serial correspondente ao aparelho (ex.: `COM5`) e conecte.
+4. O programa identifica modelo (`NanoVNA-H 4`), firmware e limites quando disponíveis.
+5. O estado da conexão aparece na barra de status.
+
+Também é possível listar as portas pelo diagnóstico:
+
+```powershell
+python -m vna_acessivel.diagnostics --list
+```
+
+## Calibração
+
+A calibração corrige os erros da porta 1 (S11) e, opcionalmente, da transmissão (S21).
+
+### Padrões necessários
+
+- **OPEN (aberto):** conector sem carga entre o centro e a blindagem.
+- **SHORT (curto):** centro ligado à blindagem.
+- **LOAD (carga de 50 Ω, "carga fantasma"):** absorve o sinal e serve como referência de 50 Ω.
+- **THRU:** cabo ligado entre a porta 1 e a porta 2, para calibrar S21.
+- **ISOLN:** isolamento entre as portas (opcional para cabos curtos).
+
+### Procedimento recomendado
+
+1. Escolha a faixa de frequência e a quantidade de pontos. Exemplo validado: **3 a 150 MHz, 401 pontos**.
+2. Vá à aba **Calibração**.
+3. **Atenção:** redefinir a calibração apaga a calibração ativa. Salve antes se precisar.
+4. Colete **OPEN**, **SHORT** e **LOAD**, conectando cada padrão na porta 1 quando solicitado.
+5. Para S21, conecte o cabo entre as portas 1 e 2 e colete **THRU**. ISOLN pode ser usado se for medir dispositivos com rejeição alta.
+6. Finalize com **Concluir calibração** (`cal done`) e mantenha a correção ligada.
+7. Salve em um slot (0 a 4) para recuperar depois com **Recall**.
+8. Confira a calibração com os próprios padrões: OPEN deve mostrar reflexão perto de 1 e impedância muito alta; SHORT deve mostrar reflexão perto de 1 e impedância perto de 0 Ω; LOAD deve mostrar ROE perto de 1 e cerca de 50 Ω.
+
+A calibração salva no slot 0 foi validada em hardware real, incluindo desligar e ligar o aparelho e recuperar com `recall 0`.
+
+## Realização de medições
+
+- Aba **Medição**: escolha Início e Fim em MHz, quantidade de pontos e pressione **Iniciar varredura (F5)**. **Cancelar (Esc)** interrompe.
+- Aba **Resultados**: resumo, tabela de pontos, pior/melhor ROE e detalhes.
+- Aba **Antenas**: análise de ROE em faixas de radioamador e informações úteis para antenas.
+- Aba **Marcadores**: crie marcadores em frequências específicas (atalho `Ctrl+M` no ponto atual).
+- Aba **S21**: conecte o dispositivo sob teste entre a porta 1 (entrada) e a porta 2 (saída), informe a faixa, os pontos e pressione **Medir transmissão S21**. O resultado mostra maior e menor transmissão (dB) e uma tabela com frequência, |S21|, dB e fase. Use **Copiar resultado S21** para copiar o texto.
+- A aba **Histórico** mostra os eventos da sessão.
+
+## Exportação dos resultados
+
+Depois de uma medição:
+
+- **Salvar medição (JSON):** guarda configuração, dados, aparelho, data e marcadores. Pode ser aberta novamente em **Arquivo > Abrir medição**.
+- **Exportar CSV:** tabela com frequência, S11 real/imaginário, S11 em dB, ROE, impedância, perda de retorno etc.
+- **Exportar TXT:** resumo legível e análise da medição.
+- **Exportar Touchstone (.s1p):** formato padrão de um parâmetro S para uso em outros programas.
+
+Os arquivos exportados são válidos e foram testados com uma medição real da G5RV (201 pontos, 3 a 30 MHz).
+
+## Acessibilidade e uso com NVDA
+
+- Interface em wxPython com controles nativos e nomes acessíveis.
+- Navegação por abas: Equipamento, Medição, Resultados, Marcadores, Antenas, S21, Calibração, Ferramentas, Histórico e Configurações.
+- Atalhos principais:
+  - `F5`: iniciar varredura
+  - `Esc`: cancelar operação
+  - `F1`: ajuda e atalhos
+  - `F6`: ir para resultados
+  - `F7`: ir para marcadores
+  - `Ctrl+M`: criar marcador
+  - `Ctrl+L`: abrir histórico de eventos
+  - `Ctrl+O`: abrir medição
+  - `Ctrl+S`: salvar medição
+  - `Ctrl+Q`: sair
+- Diálogos de confirmação com botões acessíveis ("Confirmar" / "Cancelar").
+- Mensagens de status e erros são exibidas em texto e registradas no log.
+- Testado com o NVDA e com o Visualizador de Fala do NVDA: título, abas, campos, botões, ajuda (F1) e diálogos de calibração foram verificados por fala real.
+- O programa não usa ícones, cores ou posição do mouse como única informação.
+
+### Log de erros
+
+O arquivo de log fica em:
+
+```
+%APPDATA%\VNAAcessivel\vna_acessivel.log
+```
+
+As configurações ficam em `%APPDATA%\VNAAcessivel\settings.json`. Esses arquivos são locais e não fazem parte do repositório.
+
+## Limitações conhecidas
+
+- Suporte validado apenas para **NanoVNA-H4** com firmware 1.2.44.
+- A calibração de transmissão (THRU) foi validada com cabo curto entre as portas. **ISOLN** está disponível, mas não foi validada em hardware real.
+- Os limites de frequência/pontos do aparelho real podem não ser lidos automaticamente pelo firmware; o programa não impede todos os valores fora do limite antes de enviar ao aparelho. Foram testados 50 kHz a 1,5 GHz e 401 pontos.
+- Medições não são salvas automaticamente; use Salvar.
+- O simulador serve para testes de interface e lógica, mas não substitui a validação com o aparelho físico.
+- Não há suporte a outros modelos de VNA nem a múltiplos dispositivos simultâneos.
+- A interface é em português do Brasil.
+
+## Desenvolvimento e testes
+
+Ambiente validado: Python 3.13.12, wxPython 4.3.1 (wxWidgets 3.3.3), pyserial 3.5, pytest 9.2.0, pywinauto 0.6.9, PyInstaller 6.22.3.
+
+Comandos:
+
+```powershell
+python -m compileall -q src tests
+pip install -e ".[dev]"
+pytest
+```
+
+Cobertura atual: **176 testes aprovados, sem falhas**, incluindo:
+
+- cálculos de ROE, impedância, S11 e S21;
+- driver NanoVNA-H4 e transporte serial;
+- calibração e faixa de varredura;
+- persistência JSON e exportações CSV, TXT e Touchstone;
+- controlador, análise de antenas e marcadores;
+- acessibilidade da interface;
+- testes com leitor de tela NVDA e Visualizador de Fala (podem ser pulados se o Visualizador de Fala não estiver aberto);
+- automação de interface com pywinauto.
+
+Alguns testes de fala real exigem que o **Visualizador da Fala do NVDA** esteja aberto (NVDA+N > Ferramentas > Visualizador de Fala). Sem ele, esses testes são pulados automaticamente.
+
+### Testes em hardware real
+
+Também foram feitos testes manuais/assistidos com o NanoVNA-H4 na COM5:
+
+- identificação do modelo e firmware;
+- leitura e aplicação de faixa (`sweep` e `scan`);
+- calibração OPEN/SHORT/LOAD em 3 a 150 MHz, 401 pontos;
+- calibração THRU para S21;
+- salvar e recuperar slot 0, inclusive após desligar e ligar;
+- medições de antena VHF (144 a 148 MHz) e G5RV (3 a 30 MHz);
+- verificação dos arquivos JSON, CSV, TXT e S1P com medição real.

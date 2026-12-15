@@ -1,0 +1,162 @@
+import json
+
+import pytest
+
+from vna_acessivel.domain.models import (
+    DeviceInfo,
+    Marker,
+    Measurement,
+    SweepConfig,
+    SweepPoint,
+)
+from vna_acessivel.persistence.storage import (
+    StorageError,
+    load_measurement,
+    load_settings,
+    measurement_from_dict,
+    measurement_to_dict,
+    save_measurement,
+    save_settings,
+)
+from vna_acessivel.domain.models import AppSettings
+
+
+def build_measurement():
+    return Measurement(
+        config=SweepConfig(76_000_000, 108_000_000, 3),
+        points=[
+            SweepPoint(76_000_000, complex(0.1, -0.2)),
+            SweepPoint(92_000_000, complex(0.01, 0.02)),
+            SweepPoint(108_000_000, complex(0.3, 0.1)),
+        ],
+        device=DeviceInfo(model="NanoVNA-H4", firmware="1.2.44"),
+        z0=50.0,
+        notes="teste",
+    )
+
+
+def test_measurement_round_trip_file(tmp_path):
+    measurement = build_measurement()
+    measurement.markers.append(Marker(1, "Ressonância", 92_000_000))
+    path = tmp_path / "medicao.json"
+    save_measurement(path, measurement)
+    loaded = load_measurement(path)
+    assert loaded.config == measurement.config
+    assert loaded.points[1].s11 == measurement.points[1].s11
+    assert loaded.device.model == "NanoVNA-H4"
+    assert loaded.z0 == 50.0
+    assert loaded.notes == "teste"
+    assert loaded.markers[0].name == "Ressonância"
+
+
+def test_measurement_dict_contains_schema_version():
+    data = measurement_to_dict(build_measurement())
+    assert data["schema_version"] == 1
+    assert data["points"][0]["s11"] == [0.1, -0.2]
+    assert data["schema_version"] == 1
+
+
+def test_measurement_from_newer_schema_is_rejected():
+    data = measurement_to_dict(build_measurement())
+    data["schema_version"] = 99
+    with pytest.raises(StorageError):
+        measurement_from_dict(data)
+
+
+def test_invalid_measurement_file(tmp_path):
+    path = tmp_path / "invalido.json"
+    path.write_text('{"foo": 1}', encoding="utf-8")
+    with pytest.raises(StorageError):
+        load_measurement(path)
+
+
+def test_invalid_json_file(tmp_path):
+    path = tmp_path / "invalido.json"
+    path.write_text("not json", encoding="utf-8")
+    with pytest.raises(StorageError):
+        load_measurement(path)
+
+
+def test_measurement_without_points_is_rejected():
+    data = measurement_to_dict(build_measurement())
+    data["points"] = []
+    with pytest.raises(StorageError):
+        measurement_from_dict(data)
+
+
+def test_measurement_with_wrong_point_count_is_rejected():
+    data = measurement_to_dict(build_measurement())
+    data["points"] = data["points"][:2]
+    with pytest.raises(StorageError):
+        measurement_from_dict(data)
+
+
+def test_measurement_with_invalid_z0_is_rejected():
+    data = measurement_to_dict(build_measurement())
+    data["z0"] = 0
+    with pytest.raises(StorageError):
+        measurement_from_dict(data)
+    data["z0"] = float("nan")
+    with pytest.raises(StorageError):
+        measurement_from_dict(data)
+
+
+def test_measurement_with_malformed_points_is_rejected():
+    data = measurement_to_dict(build_measurement())
+    data["points"] = {"nao": "e uma lista"}
+    with pytest.raises(StorageError):
+        measurement_from_dict(data)
+
+
+def test_measurement_file_with_invalid_utf8_is_rejected(tmp_path):
+    path = tmp_path / "medicao.json"
+    path.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(StorageError):
+        load_measurement(path)
+
+
+def test_settings_round_trip(tmp_path):
+    path = tmp_path / "settings.json"
+    settings = AppSettings(
+        decimal_places=4,
+        z0=75.0,
+        font_size=14,
+        announce_level="curto",
+        last_directory=str(tmp_path),
+    )
+    save_settings(settings, path)
+    loaded = load_settings(path)
+    assert loaded == settings
+
+
+def test_missing_settings_returns_defaults(tmp_path):
+    loaded = load_settings(tmp_path / "nao_existe.json")
+    assert loaded.decimal_places == 3
+    assert loaded.z0 == 50.0
+
+
+def test_corrupt_settings_returns_defaults(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(["lista"]), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded == AppSettings()
+
+
+def test_invalid_settings_values_are_sanitized(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps(
+            {
+                "decimal_places": 99,
+                "z0": float("nan"),
+                "font_size": 1,
+                "announce_level": "desconhecido",
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_settings(path)
+    assert loaded.decimal_places == 9
+    assert loaded.z0 == 50.0
+    assert loaded.font_size == 8
+    assert loaded.announce_level == "normal"
