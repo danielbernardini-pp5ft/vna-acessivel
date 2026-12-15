@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 import threading
 from datetime import datetime
 
 import wx
 
-from .. import APP_NAME
+from .. import APP_NAME, APP_VERSION
+from .. import updater
 from ..application.controller import AppController
 from ..devices.base import OperationCancelled
 from ..domain.calculations import min_swr_point
@@ -36,6 +38,43 @@ PAGE_HISTORY = 8
 PAGE_SETTINGS = 9
 
 
+class _UpdateDialog(wx.Dialog):
+    def __init__(self, parent: wx.Window, info, default_install: bool = False) -> None:
+        super().__init__(parent, title="Atualização disponível")
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        frozen = bool(getattr(sys, "frozen", False))
+        action = (
+            "O programa vai fechar e abrir de novo depois da instalação."
+            if frozen
+            else "Nesta execução pelo código-fonte, a atualização será apenas baixada."
+        )
+        message = (
+            f"Nova versão {info.version} disponível.\n\n"
+            f"Versão atual: {APP_VERSION}.\n\n"
+            f"Deseja baixar e instalar agora?\n{action}"
+        )
+        text = wx.StaticText(self, label=message)
+        text.Wrap(520)
+        sizer.Add(text, 0, wx.ALL, 12)
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        self.install_button = wx.Button(
+            self, wx.ID_OK, "Instalar agora", name="Instalar atualização agora"
+        )
+        self.install_button.SetName("Instalar atualização agora")
+        self.later_button = wx.Button(
+            self, wx.ID_CANCEL, "Depois", name="Instalar atualização depois"
+        )
+        self.later_button.SetName("Instalar atualização depois")
+        buttons.Add(self.install_button, 0, wx.ALL, 6)
+        buttons.Add(self.later_button, 0, wx.ALL, 6)
+        sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, 6)
+        self.SetSizerAndFit(sizer)
+        self.SetEscapeId(wx.ID_CANCEL)
+        self.SetAffirmativeId(wx.ID_OK)
+        self.CentreOnParent()
+        (self.install_button if default_install else self.later_button).SetFocus()
+
+
 class MainFrame(wx.Frame):
     def __init__(self, start_simulated: bool = False) -> None:
         super().__init__(
@@ -45,6 +84,8 @@ class MainFrame(wx.Frame):
         )
         self._closing = False
         self._connecting = False
+        self._update_checking = False
+        self._update_downloading = False
         self.history: list[tuple[str, str, str]] = []
         self.cancel_event: threading.Event | None = None
         self._scan_generation = 0
@@ -64,6 +105,8 @@ class MainFrame(wx.Frame):
         self.log("Aplicativo iniciado. Use F1 para ajuda e atalhos.", "info")
         if start_simulated:
             wx.CallAfter(self.connect_device, None, True)
+        if getattr(sys, "frozen", False):
+            wx.CallAfter(self.start_update_check, True)
 
     def _build_menu(self) -> None:
         self.ID_OPEN = wx.NewIdRef()
@@ -81,6 +124,7 @@ class MainFrame(wx.Frame):
         self.ID_HELP = wx.NewIdRef()
         self.ID_ABOUT = wx.NewIdRef()
         self.ID_CAL_STATUS = wx.NewIdRef()
+        self.ID_CHECK_UPDATES = wx.NewIdRef()
         self.ID_CONNECT = wx.NewIdRef()
         self.ID_DISCONNECT = wx.NewIdRef()
 
@@ -115,6 +159,7 @@ class MainFrame(wx.Frame):
         tools_menu = wx.Menu()
         tools_menu.Append(self.ID_HISTORY, "Abrir histórico de eventos\tCtrl+L")
         tools_menu.Append(self.ID_CAL_STATUS, "Consultar estado da calibração")
+        tools_menu.Append(self.ID_CHECK_UPDATES, "Verificar atualizações...")
         menu_bar.Append(tools_menu, "&Ferramentas")
 
         help_menu = wx.Menu()
@@ -141,6 +186,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self._on_help, id=self.ID_HELP)
         self.Bind(wx.EVT_MENU, self._on_about, id=self.ID_ABOUT)
         self.Bind(wx.EVT_MENU, self._on_cal_status_menu, id=self.ID_CAL_STATUS)
+        self.Bind(wx.EVT_MENU, self._on_check_updates, id=self.ID_CHECK_UPDATES)
 
     def _build_panels(self) -> None:
         self.notebook = wx.Notebook(self)
@@ -833,6 +879,9 @@ class MainFrame(wx.Frame):
             "Ctrl+Shift+D desconectar; F5 medir; Esc cancelar; "
             "F6 resultados; F7 marcadores; Ctrl+M novo marcador; "
             "Ctrl+L histórico; F1 ajuda.\n\n"
+            "Atualizações: use o menu Ferramentas > Verificar atualizações. "
+            "Na versão instalada, o programa verifica sozinho ao abrir e oferece "
+            "instalar a versão nova pelo GitHub Releases.\n\n"
             "Acessibilidade: todas as tarefas essenciais funcionam por teclado, "
             "sem mouse. Mensagens importantes ficam no Histórico.\n\n"
             "Segurança: o NanoVNA não é instrumento de alta potência. Não conecte "
@@ -846,9 +895,129 @@ class MainFrame(wx.Frame):
         )
         wx.MessageBox(text, "Ajuda e atalhos", wx.OK | wx.ICON_INFORMATION, self)
 
+    def _on_check_updates(self, event: wx.CommandEvent) -> None:
+        self.start_update_check(manual=True)
+
+    def start_update_check(self, manual: bool = False) -> None:
+        if self._closing:
+            return
+        if self._update_checking:
+            if manual:
+                self.log("Já existe uma verificação de atualização em andamento.", "info")
+            return
+        self._update_checking = True
+        if manual:
+            self.log("Verificando atualizações...", "info")
+
+        def work() -> None:
+            try:
+                info = updater.check_for_update()
+            except Exception as exc:
+                wx.CallAfter(self._update_check_failed, str(exc), manual)
+            else:
+                wx.CallAfter(self._update_check_done, info, manual)
+
+        threading.Thread(target=work, daemon=True, name="vna-update-check").start()
+
+    def _update_check_failed(self, message: str, manual: bool) -> None:
+        self._update_checking = False
+        if self._closing:
+            return
+        if manual:
+            self.show_error(f"Não foi possível verificar atualizações: {message}")
+        else:
+            self.log(f"Não foi possível verificar atualizações: {message}", "aviso")
+
+    def _update_check_done(self, info, manual: bool) -> None:
+        self._update_checking = False
+        if self._closing:
+            return
+        if info is None:
+            if manual:
+                self.log(
+                    f"O programa já está na versão mais recente ({APP_VERSION}).",
+                    "info",
+                )
+                wx.MessageBox(
+                    f"O programa já está na versão mais recente ({APP_VERSION}).",
+                    "Atualizações",
+                    wx.OK | wx.ICON_INFORMATION,
+                    self,
+                )
+            return
+        self.log(f"Nova versão {info.version} disponível.", "info")
+        if manual:
+            self.notebook.SetSelection(PAGE_TOOLS)
+        dialog = _UpdateDialog(self, info, default_install=manual)
+        try:
+            result = dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+        if result == wx.ID_OK:
+            self._start_update_download(info)
+
+    def _start_update_download(self, info) -> None:
+        if self._closing:
+            return
+        if self._update_downloading:
+            self.log("Já existe um download de atualização em andamento.", "info")
+            return
+        self._update_downloading = True
+        self.log(f"Baixando atualização {info.version}...", "info")
+
+        def work() -> None:
+            try:
+                path = updater.download_update(info)
+            except Exception as exc:
+                wx.CallAfter(self._update_download_failed, str(exc))
+            else:
+                wx.CallAfter(self._update_download_done, path, info)
+
+        threading.Thread(
+            target=work, daemon=True, name="vna-update-download"
+        ).start()
+
+    def _update_download_failed(self, message: str) -> None:
+        self._update_downloading = False
+        if self._closing:
+            return
+        self.log(f"Falha na atualização: {message}", "erro")
+        wx.MessageBox(
+            f"Não foi possível baixar a atualização.\n\n{message}",
+            "Atualizações",
+            wx.OK | wx.ICON_ERROR,
+            self,
+        )
+
+    def _update_download_done(self, path, info) -> None:
+        self._update_downloading = False
+        if self._closing:
+            return
+        if not getattr(sys, "frozen", False):
+            self.log(f"Atualização {info.version} baixada em {path}.", "info")
+            wx.MessageBox(
+                f"Atualização {info.version} baixada em:\n{path}\n\n"
+                "Para instalar, execute o arquivo baixado.",
+                "Atualizações",
+                wx.OK | wx.ICON_INFORMATION,
+                self,
+            )
+            return
+        try:
+            updater.launch_update(path, updater.default_restart_executable())
+        except Exception as exc:
+            self._update_download_failed(str(exc))
+            return
+        self.log(
+            f"Atualização {info.version} será instalada. "
+            "O programa vai fechar e abrir de novo.",
+            "info",
+        )
+        self.Close()
+
     def _on_about(self, event: wx.CommandEvent) -> None:
         wx.MessageBox(
-            f"{APP_NAME}\nVersão 0.1.0\n\n"
+            f"{APP_NAME}\nVersão {APP_VERSION}\n\n"
             "Aplicação acessível para operação de NanoVNA-H4 com NVDA.\n"
             "Python 3 e wxPython.\n\n"
             "Requisitos condicionais permanecem sujeitos à validação com hardware.",

@@ -1,6 +1,6 @@
 # VNA Acessível
 
-Aplicativo Windows com interface gráfica acessível para operar o NanoVNA-H4 com teclado e leitor de tela NVDA. O programa permite conectar ao instrumento, calibrar, medir antenas e transmissão S21, analisar resultados e exportar dados.
+Aplicativo Windows com interface gráfica acessível para operar o NanoVNA-H4 com teclado e leitor de tela NVDA. O programa permite conectar ao instrumento, calibrar, medir antenas e transmissão S21, analisar resultados, exportar dados e verificar atualizações pelo GitHub Releases.
 
 ## Objetivo
 
@@ -16,11 +16,12 @@ O projeto foi pensado inicialmente para o NanoVNA-H4. Outros modelos da família
 
 ## Requisitos de instalação
 
-### Para usar o executável
+### Para usar o instalador ou o executável
 
 - Windows 10 ou Windows 11 (64 bits).
 - Não é necessário ter Python instalado.
 - Conexão USB com o NanoVNA-H4.
+- Internet para verificar e baixar atualizações (opcional).
 
 ### Para executar pelo código-fonte
 
@@ -32,12 +33,26 @@ O projeto foi pensado inicialmente para o NanoVNA-H4. Outros modelos da família
   - `pytest>=8`
   - `pywinauto>=0.6.9` (testes de interface e fala do NVDA)
   - `pyinstaller>=6,<7` (geração do executável)
+  - NSIS 3 (geração do instalador `.exe`; instale com `winget install NSIS.NSIS` ou baixe em https://nsis.sourceforge.io)
 
 ## Instalação e execução
 
-### Executável pronto
+### Instalador pronto
 
-O executável ficará em `dist\VNA Acessivel.exe` após a compilação. Basta dar dois cliques ou executar pelo Prompt de Comando/PowerShell:
+O instalador fica em `dist\VNA-Acessivel-Setup-0.2.0.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
+
+Também é possível baixar o instalador na página de Releases do GitHub:
+https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
+
+Para instalar sem interação pela linha de comando:
+
+```powershell
+& ".\dist\VNA-Acessivel-Setup-0.2.0.exe" /S
+```
+
+### Executável portátil
+
+O executável portátil fica em `dist\VNA Acessivel.exe` após a compilação. Basta dar dois cliques ou executar pelo Prompt de Comando/PowerShell:
 
 ```powershell
 & ".\dist\VNA Acessivel.exe"
@@ -75,6 +90,16 @@ pyinstaller --noconfirm --clean --onefile --windowed --name "VNA Acessivel" --pa
 
 O resultado é um único arquivo `dist\VNA Acessivel.exe` (aproximadamente 16 MB).
 
+### Como gerar o instalador
+
+Depois de gerar o executável portátil e com o NSIS instalado:
+
+```powershell
+makensis installer\vna_acessivel.nsi
+```
+
+O resultado é `dist\VNA-Acessivel-Setup-0.2.0.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
+
 ## Conexão USB serial
 
 1. Conecte o NanoVNA-H4 ao Windows por USB.
@@ -88,6 +113,19 @@ Também é possível listar as portas pelo diagnóstico:
 ```powershell
 python -m vna_acessivel.diagnostics --list
 ```
+
+## Atualização automática
+
+O programa verifica atualizações no GitHub Releases do repositório `danielbernardini-pp5ft/vna-acessivel`.
+
+- Na **versão instalada** (executável `.exe`), a verificação acontece sozinha ao abrir, em segundo plano, sem travar a interface.
+- Quando há uma versão mais nova, um diálogo acessível informa a versão e pergunta se você quer baixar e instalar, com os botões **Instalar agora** e **Depois**.
+- O instalador é baixado para `%LOCALAPPDATA%\VNAAcessivel\updates`, com conferência de tamanho e de soma SHA-256 quando o GitHub informa o resumo (`digest`).
+- Ao instalar, o programa fecha, executa o instalador em modo silencioso (`/S`), instala na pasta do usuário e abre de novo a versão nova.
+- Você também pode verificar manualmente pelo menu **Ferramentas > Verificar atualizações...** ou pelo botão **Verificar atualizações** na aba **Ferramentas**.
+- Sem internet ou se a consulta falhar, o programa continua funcionando normalmente e registra o aviso no log.
+- Ao executar pelo código-fonte, a verificação automática não é feita; a verificação manual baixa o instalador, mas não fecha o programa.
+- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.2.1.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
 
 ## Calibração
 
@@ -167,6 +205,7 @@ As configurações ficam em `%APPDATA%\VNAAcessivel\settings.json`. Esses arquiv
 ## Limitações conhecidas
 
 - Suporte validado apenas para **NanoVNA-H4** com firmware 1.2.44.
+- A atualização automática depende do GitHub Releases estar acessível e de o Release ter um instalador `.exe` com `Setup` no nome. Ela atualiza apenas a versão instalada pelo instalador; não atualiza a execução pelo código-fonte.
 - A calibração de transmissão (THRU) foi validada com cabo curto entre as portas. **ISOLN** está disponível, mas não foi validada em hardware real.
 - Os limites de frequência/pontos do aparelho real podem não ser lidos automaticamente pelo firmware; o programa não impede todos os valores fora do limite antes de enviar ao aparelho. Foram testados 50 kHz a 1,5 GHz e 401 pontos.
 - Medições não são salvas automaticamente; use Salvar.
@@ -176,7 +215,7 @@ As configurações ficam em `%APPDATA%\VNAAcessivel\settings.json`. Esses arquiv
 
 ## Desenvolvimento e testes
 
-Ambiente validado: Python 3.13.12, wxPython 4.3.1 (wxWidgets 3.3.3), pyserial 3.5, pytest 9.2.0, pywinauto 0.6.9, PyInstaller 6.22.3.
+Ambiente validado: Python 3.13.12, wxPython 4.3.1 (wxWidgets 3.3.3), pyserial 3.5, pytest 9.2.0, pywinauto 0.6.9, PyInstaller 6.22.3, NSIS 3.13.
 
 Comandos:
 
@@ -186,8 +225,9 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Cobertura atual: **176 testes aprovados, sem falhas**, incluindo:
+Cobertura atual: **186 testes aprovados, sem falhas**, incluindo:
 
+- atualização automática (comparação de versões, escolha do instalador, download com verificação de tamanho e SHA-256, script de instalação silenciosa e diálogo acessível);
 - cálculos de ROE, impedância, S11 e S21;
 - driver NanoVNA-H4 e transporte serial;
 - calibração e faixa de varredura;

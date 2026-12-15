@@ -220,3 +220,28 @@ def test_s21_panel_controls_have_accessible_names(frame):
     assert panel.measure_button.IsEnabled()
     panel.set_connected(False)
     assert not panel.measure_button.IsEnabled()
+
+
+def test_update_button_menu_and_dialog_are_accessible(frame):
+    from vna_acessivel import APP_VERSION, updater
+    from vna_acessivel.ui.main_frame import _UpdateDialog
+
+    assert frame.tools_panel.update_button.GetName().strip() == "Verificar atualizações"
+    assert APP_VERSION in frame.tools_panel.update_button.GetParent().GetChildren()[0].GetValue()
+    dialog = _UpdateDialog(
+        frame,
+        updater.UpdateInfo(
+            version="9.9.9",
+            tag="v9.9.9",
+            notes="",
+            asset_name="VNA-Acessivel-Setup-9.9.9.exe",
+            download_url="https://example.com/setup.exe",
+        ),
+        default_install=True,
+    )
+    try:
+        assert dialog.install_button.GetName().strip()
+        assert dialog.later_button.GetName().strip()
+        assert dialog.GetTitle() == "Atualização disponível"
+    finally:
+        dialog.Destroy()
