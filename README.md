@@ -225,7 +225,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Cobertura atual: **186 testes aprovados, sem falhas**, incluindo:
+Cobertura atual: **187 testes aprovados, sem falhas**, incluindo:
 
 - atualização automática (comparação de versões, escolha do instalador, download com verificação de tamanho e SHA-256, script de instalação silenciosa e diálogo acessível);
 - cálculos de ROE, impedância, S11 e S21;

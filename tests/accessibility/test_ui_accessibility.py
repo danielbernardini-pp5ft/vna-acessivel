@@ -245,3 +245,31 @@ def test_update_button_menu_and_dialog_are_accessible(frame):
         assert dialog.GetTitle() == "Atualização disponível"
     finally:
         dialog.Destroy()
+
+
+def test_frozen_startup_schedules_automatic_update_check_not_manual(monkeypatch, wx_app, tmp_path):
+    import sys
+    import wx as wx_module
+    from vna_acessivel.ui.main_frame import MainFrame
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    calls = []
+    original_call_after = wx_module.CallAfter
+
+    def capture(func, *args, **kwargs):
+        if getattr(func, "__name__", "") == "start_update_check":
+            calls.append((func, args, kwargs))
+            return
+        return original_call_after(func, *args, **kwargs)
+
+    monkeypatch.setattr(wx_module, "CallAfter", capture)
+    window = MainFrame()
+    try:
+        assert len(calls) == 1
+        assert calls[0][1] == (False,)
+    finally:
+        window._closing = True
+        window.controller.disconnect()
+        window.Destroy()
+        wx_module.Yield()

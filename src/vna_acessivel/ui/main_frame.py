@@ -106,7 +106,7 @@ class MainFrame(wx.Frame):
         if start_simulated:
             wx.CallAfter(self.connect_device, None, True)
         if getattr(sys, "frozen", False):
-            wx.CallAfter(self.start_update_check, True)
+            wx.CallAfter(self.start_update_check, False)
 
     def _build_menu(self) -> None:
         self.ID_OPEN = wx.NewIdRef()
