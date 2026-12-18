@@ -34,6 +34,13 @@ class ToolsPanel(wx.Panel):
             "Recursos avançados ainda não implementados\n\n"
             "S21: disponível na aba S21 para medir transmissão entre as portas 1 e 2 "
             "com o comando scan do firmware.\n\n"
+            "Assistente de calibração: disponível na aba Calibração, com OSL de "
+            "1 porta e OSL + THRU + ISOLN de 2 portas.\n\n"
+            "Bateria: tensão lida pelo comando vbat e estimativa de carga "
+            "Li-ion na aba Equipamento, quando o firmware suportar.\n\n"
+            "Cartão microSD: use o botão abaixo para listar, baixar e excluir "
+            "arquivos. O console USB do firmware 1.2.44 não tem sd_write; para "
+            "salvar, abrir ou carregar .cal, use o menu SD CARD do NanoVNA.\n\n"
             "TDR para cabos: exige dados complexos em frequência, largura de banda "
             "adequada e processamento validado.\n\n"
             "Bluetooth/BLE: recurso experimental futuro, com módulo externo e "
@@ -49,4 +56,14 @@ class ToolsPanel(wx.Panel):
             wx.EVT_BUTTON, lambda event: self.frame.start_update_check(manual=True)
         )
         main.Add(self.update_button, 0, wx.ALL, 12)
+        self.sd_button = wx.Button(
+            self,
+            label="Cartão SD do NanoVNA",
+            name="Abrir cartão SD do NanoVNA",
+        )
+        self.sd_button.SetName("Abrir cartão SD do NanoVNA")
+        self.sd_button.Bind(
+            wx.EVT_BUTTON, lambda event: self.frame.open_sd_card_dialog()
+        )
+        main.Add(self.sd_button, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
         self.SetSizer(main)

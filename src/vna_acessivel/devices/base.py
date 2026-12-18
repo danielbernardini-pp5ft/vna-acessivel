@@ -54,6 +54,12 @@ class Transport(ABC):
     def reset_input_buffer(self) -> None:
         raise NotImplementedError
 
+    def read_exact(self, count: int, timeout: float) -> bytes:
+        """Lê exatamente count bytes; usado em respostas binárias como sd_read."""
+        raise TransportError(
+            "Leitura binária não suportada por este transporte."
+        )
+
 
 class Device(ABC):
     @abstractmethod

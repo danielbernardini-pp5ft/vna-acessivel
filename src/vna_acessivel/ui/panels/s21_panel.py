@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 import wx
 
+from ...domain.calculations import group_delay_seconds_at_point
+from ...domain.formatting import format_group_delay
 from ...domain.models import SweepConfig
 from ..util import copy_text, parse_mhz
 
@@ -30,13 +32,14 @@ def format_s21_result(measurement) -> str:
         "",
     ]
     rows = []
-    for point in measurement.points:
+    for index, point in enumerate(measurement.points):
         if point.s21 is None:
             continue
         mag = abs(point.s21)
         db = _s21_db(point.s21)
         phase = math.degrees(math.atan2(point.s21.imag, point.s21.real))
-        rows.append((point.frequency_hz, mag, db, phase))
+        delay = group_delay_seconds_at_point(measurement.points, index)
+        rows.append((point.frequency_hz, mag, db, phase, delay))
     if not rows:
         lines.append("O equipamento não retornou dados de transmissão S21.")
         return "\n".join(lines)
@@ -51,11 +54,19 @@ def format_s21_result(measurement) -> str:
         f"{worst[2]:+.2f} dB em {worst[0] / 1e6:.3f} MHz."
     )
     lines.append("")
-    lines.append("Frequência (MHz) ; |S21| ; S21 (dB) ; Fase S21 (graus)")
-    for frequency, mag, db, phase in rows:
+    lines.append(
+        "Frequência (MHz) ; |S21| ; S21 (dB) ; Fase S21 (graus) ; Atraso de grupo"
+    )
+    for frequency, mag, db, phase, delay in rows:
         lines.append(
             f"{frequency / 1e6:.4f} ; {mag:.4f} ; {db:+.2f} ; {phase:+.1f}"
+            f" ; {format_group_delay(delay)}"
         )
+    lines.append("")
+    lines.append(
+        "Observação: S21, atraso de grupo e largura de banda de S21 só são "
+        "válidos com calibração de 2 portas (THRU + ISOLN) na faixa medida."
+    )
     return "\n".join(lines)
 
 

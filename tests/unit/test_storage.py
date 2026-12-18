@@ -142,6 +142,74 @@ def test_corrupt_settings_returns_defaults(tmp_path):
     assert loaded == AppSettings()
 
 
+def test_calibration_slot_records_round_trip_and_replace_only_same_slot(
+    tmp_path,
+):
+    from vna_acessivel.domain.models import CalibrationSlotRecord
+    from vna_acessivel.persistence.storage import (
+        load_calibration_slots,
+        save_calibration_slot_record,
+    )
+
+    path = tmp_path / "calibration_slots.json"
+    assert load_calibration_slots(path) == []
+    first = CalibrationSlotRecord(
+        slot=0,
+        name="OSL 76-108 MHz",
+        start_hz=76_000_000,
+        stop_hz=108_000_000,
+        points=401,
+        saved_at="2026-12-18T12:00:00+00:00",
+    )
+    second = CalibrationSlotRecord(
+        slot=1,
+        name="2 portas",
+        start_hz=3_000_000,
+        stop_hz=30_000_000,
+        points=101,
+        saved_at="2026-12-18T12:05:00+00:00",
+    )
+    replacement = CalibrationSlotRecord(
+        slot=0,
+        name="OSL nova",
+        start_hz=144_000_000,
+        stop_hz=148_000_000,
+        points=201,
+        saved_at="2026-12-18T12:10:00+00:00",
+    )
+    save_calibration_slot_record(first, path)
+    save_calibration_slot_record(second, path)
+    save_calibration_slot_record(replacement, path)
+    records = load_calibration_slots(path)
+    assert [record.slot for record in records] == [0, 1]
+    assert records[0] == replacement
+    assert records[1] == second
+
+
+def test_calibration_slot_record_validation_and_corrupt_file(tmp_path):
+    from vna_acessivel.domain.models import CalibrationSlotRecord
+    from vna_acessivel.persistence.storage import (
+        StorageError,
+        load_calibration_slots,
+        save_calibration_slot_record,
+    )
+
+    path = tmp_path / "calibration_slots.json"
+    for bad in (
+        CalibrationSlotRecord(5, "x", 1, 2, 3, "agora"),
+        CalibrationSlotRecord(-1, "x", 1, 2, 3, "agora"),
+        CalibrationSlotRecord(0, "  ", 1, 2, 3, "agora"),
+        CalibrationSlotRecord(0, "x", 0, 2, 3, "agora"),
+        CalibrationSlotRecord(0, "x", 2, 2, 3, "agora"),
+        CalibrationSlotRecord(0, "x", 1, 2, 1, "agora"),
+        CalibrationSlotRecord(0, "x", 1, 2, 3, " "),
+    ):
+        with pytest.raises(StorageError):
+            save_calibration_slot_record(bad, path)
+    path.write_text("not json", encoding="utf-8")
+    assert load_calibration_slots(path) == []
+
+
 def test_invalid_settings_values_are_sanitized(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(

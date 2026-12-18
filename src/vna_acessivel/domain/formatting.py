@@ -3,7 +3,14 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-from .calculations import PointMetrics, metrics_for_point
+from .calculations import (
+    PointMetrics,
+    battery_percent_estimate,
+    group_delay_seconds_at_frequency,
+    metrics_for_point,
+    s21_db,
+    s21_phase_deg,
+)
 from .frequency_profiles import (
     CATEGORY_RADCOM,
     fm_channel_category,
@@ -62,9 +69,50 @@ def format_db(value: float, decimals: int = 2) -> str:
     return f"{value:.{decimals}f} dB"
 
 
-def format_point(point: SweepPoint, z0: float = 50.0, decimals: int = 3) -> str:
+def format_group_delay(seconds: float | None, decimals: int = 3) -> str:
+    if seconds is None or not math.isfinite(seconds):
+        return "não disponível"
+    absolute = abs(seconds)
+    if absolute < 1e-6:
+        return f"{seconds * 1e9:.{decimals}f} ns"
+    if absolute < 1e-3:
+        return f"{seconds * 1e6:.{decimals}f} µs"
+    return f"{seconds * 1e3:.{decimals}f} ms"
+
+
+def format_q(value: float | None, decimals: int = 2) -> str:
+    if value is None or not math.isfinite(value):
+        return "não disponível"
+    return f"{value:.{decimals}f}"
+
+
+def format_battery_reading(voltage_mv: int | None) -> str:
+    if voltage_mv is None or voltage_mv <= 0:
+        return "não disponível"
+    volts = f"{voltage_mv / 1000.0:.3f} V"
+    percent = battery_percent_estimate(voltage_mv)
+    if percent is not None:
+        return f"{volts} (estimativa {percent}%)"
+    return volts
+
+
+def format_point(
+    point: SweepPoint,
+    z0: float = 50.0,
+    decimals: int = 3,
+    group_delay_seconds: float | None = None,
+) -> str:
     metrics = metrics_for_point(point, z0)
-    return format_metrics(metrics, decimals)
+    text = format_metrics(metrics, decimals)
+    if point.s21 is not None:
+        text += (
+            f", S21 {format_db(s21_db(point.s21), decimals)}"
+            f", |S21| {format_number(abs(point.s21), decimals)}"
+            f", fase de S21 {format_angle(s21_phase_deg(point.s21), decimals)}"
+        )
+        if group_delay_seconds is not None:
+            text += f", atraso de grupo {format_group_delay(group_delay_seconds, decimals)}"
+    return text
 
 
 def format_metrics(metrics: PointMetrics, decimals: int = 3) -> str:
@@ -94,7 +142,12 @@ def format_marker(marker: Marker, measurement: Measurement, decimals: int = 3) -
     prefix = f"Marcador {marker.id} {marker.name}"
     if point is None:
         return f"{prefix}: sem dados"
-    text = f"{prefix}: {format_point(point, measurement.z0, decimals)}"
+    group_delay = (
+        group_delay_seconds_at_frequency(measurement.points, marker.frequency_hz)
+        if point.s21 is not None
+        else None
+    )
+    text = f"{prefix}: {format_point(point, measurement.z0, decimals, group_delay)}"
     if marker.estimated:
         text += " (estimativa por interpolação)"
     if marker.note:
@@ -121,6 +174,11 @@ def format_measurement_summary(
         lines.append(f"Marcadores: {len(measurement.markers)}")
     if measurement.notes:
         lines.append(f"Observações: {measurement.notes}")
+    if any(point.s21 is not None for point in measurement.points):
+        lines.append(
+            "S21 presente nesta medição. Atraso de grupo e métricas de S21 "
+            "só são válidos com calibração de 2 portas na faixa medida."
+        )
     lines.append(
         "Observação: ROE, impedância e perda de retorno dependem da calibração, "
         "cabos, conectores e montagem do ensaio."

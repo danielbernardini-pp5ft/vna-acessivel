@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import wx
 
 from ...application.controller import ControllerError, DeviceError
+from ...domain.formatting import format_frequency_hz, format_timestamp
 from ...domain.models import DeviceInfo
 
 if TYPE_CHECKING:
@@ -216,7 +217,30 @@ class CalibrationPanel(wx.Panel):
         slot_box.Add(self.button_load_slot, 0)
         steps_sizer.Add(slot_box, 0, wx.EXPAND | wx.ALL, 4)
 
+        assistant_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.button_assistant = wx.Button(
+            self,
+            label="Abrir assistente de calibração",
+            name="Abrir assistente de calibração guiado",
+        )
+        self.button_assistant.SetName("Abrir assistente de calibração guiado")
+        assistant_row.Add(self.button_assistant, 0)
+        steps_sizer.Add(assistant_row, 0, wx.EXPAND | wx.ALL, 4)
+
         main.Add(steps_sizer, 0, wx.EXPAND | wx.ALL, 8)
+
+        # --- Registro local de calibrações ---
+        records_box = wx.StaticBox(self, label="Calibrações registradas localmente")
+        records_sizer = wx.StaticBoxSizer(records_box, wx.VERTICAL)
+        self.records_text = wx.TextCtrl(
+            records_box,
+            style=wx.TE_MULTILINE | wx.TE_READONLY,
+            name="Registro local de calibrações salvas",
+        )
+        self.records_text.SetName("Registro local de calibrações salvas")
+        self.records_text.SetMinSize((-1, 90))
+        records_sizer.Add(self.records_text, 1, wx.EXPAND | wx.ALL, 6)
+        main.Add(records_sizer, 0, wx.EXPAND | wx.ALL, 8)
 
         # --- Resultado e histórico ---
         result_box = wx.StaticBox(self, label="Resultado e histórico de operações")
@@ -247,8 +271,10 @@ class CalibrationPanel(wx.Panel):
         self.button_save.Bind(wx.EVT_BUTTON, self._on_save)
         self.button_load_slot.Bind(wx.EVT_BUTTON, self._on_load_slot)
         self.button_apply_freq.Bind(wx.EVT_BUTTON, self._on_apply_freq)
+        self.button_assistant.Bind(wx.EVT_BUTTON, self._on_open_assistant)
 
         self.set_connected(False, None)
+        self.refresh_records()
 
     # ------------------------------------------------------------------
     # Estado de conexão
@@ -257,6 +283,42 @@ class CalibrationPanel(wx.Panel):
     def set_result(self, text: str) -> None:
         self.result_text.SetValue(text)
         self.result_text.SetInsertionPoint(0)
+
+    def refresh_records(self) -> None:
+        try:
+            records = self.frame.controller.load_calibration_slots()
+        except Exception as exc:
+            self.records_text.SetValue(
+                f"Não foi possível ler o registro local: {exc}"
+            )
+            return
+        if not records:
+            self.records_text.SetValue(
+                "Nenhuma calibração registrada localmente."
+            )
+            return
+        lines = []
+        for record in records:
+            lines.append(
+                f"Slot {record.slot}: {record.name} — "
+                f"{format_frequency_hz(record.start_hz)} a "
+                f"{format_frequency_hz(record.stop_hz)}, "
+                f"{record.points} pontos, salvo em "
+                f"{format_timestamp(record.saved_at)}."
+            )
+        self.records_text.SetValue("\n".join(lines))
+        self.records_text.SetInsertionPoint(0)
+
+    def _on_open_assistant(self, event: wx.CommandEvent) -> None:
+        from ..calibration_wizard_dialog import CalibrationAssistantDialog
+
+        dialog = CalibrationAssistantDialog(self, self.frame)
+        try:
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+        self.refresh_records()
+
     def set_connected(
         self,
         connected: bool,
@@ -278,6 +340,7 @@ class CalibrationPanel(wx.Panel):
             self.button_save,
             self.button_load_slot,
             self.button_apply_freq,
+            self.button_assistant,
         ):
             btn.Enable(enabled and not self._busy)
 
@@ -350,6 +413,7 @@ class CalibrationPanel(wx.Panel):
             self.button_save,
             self.button_load_slot,
             self.button_apply_freq,
+            self.button_assistant,
         ):
             btn.Enable(connected and not busy)
         for field in (self.field_start, self.field_stop, self.field_points, self.field_slot):
@@ -436,25 +500,25 @@ class CalibrationPanel(wx.Panel):
 
         instructions = {
             "open": (
-                "Conecte o padrão OPEN na porta CH0.\n"
+                "Conecte o padrão OPEN na Porta 1.\n"
                 "O conector OPEN é o conector sem pino central.\n"
                 "Pressione Confirmar para coletar o padrão OPEN."
             ),
             "short": (
-                "Conecte o padrão SHORT na porta CH0.\n"
+                "Conecte o padrão SHORT na Porta 1.\n"
                 "O conector SHORT é o conector com pino central curto-circuitado.\n"
                 "Pressione Confirmar para coletar o padrão SHORT."
             ),
             "load": (
-                "Conecte a carga LOAD de 50 ohms na porta CH0.\n"
+                "Conecte a carga LOAD de 50 ohms na Porta 1.\n"
                 "Pressione Confirmar para coletar o padrão LOAD."
             ),
             "thru": (
-                "Conecte um cabo coaxial entre as portas CH0 e CH1.\n"
+                "Conecte um cabo coaxial entre a Porta 1 e a Porta 2.\n"
                 "Pressione Confirmar para coletar o padrão THRU."
             ),
             "isoln": (
-                "Conecte a carga LOAD de 50 ohms na porta CH1.\n"
+                "Conecte a carga LOAD de 50 ohms na Porta 2.\n"
                 "Pressione Confirmar para coletar o padrão ISOLN."
             ),
         }

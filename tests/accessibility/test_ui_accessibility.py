@@ -273,3 +273,178 @@ def test_frozen_startup_schedules_automatic_update_check_not_manual(monkeypatch,
         window.controller.disconnect()
         window.Destroy()
         wx_module.Yield()
+
+
+def _wait(condition, timeout=8.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        wx.Yield()
+        time.sleep(0.01)
+        if condition():
+            return True
+    return False
+
+
+def test_tools_has_accessible_sd_card_button(frame):
+    button = frame.tools_panel.sd_button
+    assert button.GetName().strip() == "Abrir cartão SD do NanoVNA"
+    assert "Cartão SD" in button.GetLabel()
+    assert frame.GetMenuBar() is not None
+
+
+def test_equipment_battery_read_in_simulator_and_unsupported(frame):
+    from vna_acessivel.domain.models import BatteryStatus
+
+    frame.controller.connect_simulated()
+    frame.equipment_panel.set_connected(True)
+    frame.equipment_panel.start_battery_read()
+    assert _wait(
+        lambda: "4.123 V" in frame.equipment_panel.battery_text.GetLabel()
+    )
+    label = frame.equipment_panel.battery_text.GetLabel()
+    assert "91%" in label
+    assert frame.equipment_panel.battery_text.GetName().strip()
+    frame.equipment_panel.update_battery(BatteryStatus(None, "err", False))
+    assert "não disponível" in frame.equipment_panel.battery_text.GetLabel()
+
+
+def test_calibration_assistant_dialog_controls_and_setup(frame):
+    from vna_acessivel.application.calibration_assistant import (
+        CalibrationAssistantType,
+    )
+    from vna_acessivel.ui.calibration_wizard_dialog import (
+        CalibrationAssistantDialog,
+    )
+
+    frame.controller.connect_simulated()
+    dialog = CalibrationAssistantDialog(frame, frame)
+    try:
+        assert dialog.GetTitle() == "Assistente de calibração"
+        assert dialog.GetWindowStyle() & wx.RESIZE_BORDER
+        controls = [
+            dialog.radio_osl,
+            dialog.radio_two,
+            dialog.field_start,
+            dialog.field_stop,
+            dialog.field_points,
+            dialog.field_slot,
+            dialog.field_name,
+            dialog.start_button,
+            dialog.progress_text,
+            dialog.title_text,
+            dialog.instruction_text,
+            dialog.status_text,
+            dialog.advance_button,
+            dialog.cancel_button,
+            dialog.close_button,
+        ]
+        assert all(control.GetName().strip() for control in controls)
+        dialog.radio_two.SetValue(True)
+        dialog.field_points.SetValue("101")
+        dialog.field_name.SetValue("")
+        dialog._on_start(None)
+        assert dialog.wizard.started
+        assert dialog.wizard.cal_type == CalibrationAssistantType.FULL_2PORT
+        assert len(dialog.wizard.steps) == 9
+        assert "OSL+THRU+ISOLN" in dialog.wizard.name
+        assert dialog.title_text.GetLabel() == "Preparar faixa e redefinir"
+        assert "apagar a calibração atual" in dialog.instruction_text.GetValue()
+        assert (
+            dialog.advance_button.GetLabel() == "Aplicar faixa e redefinir"
+        )
+        assert not dialog.start_button.IsEnabled()
+    finally:
+        dialog._closing = True
+        dialog.Destroy()
+        wx.Yield()
+
+
+def test_sd_card_dialog_lists_simulator_files_with_accessible_controls(frame):
+    from vna_acessivel.ui.sd_card_dialog import SdCardDialog
+
+    frame.controller.connect_simulated()
+    dialog = SdCardDialog(frame, frame)
+    try:
+        assert dialog.GetTitle() == "Cartão SD do NanoVNA"
+        assert dialog.GetWindowStyle() & wx.RESIZE_BORDER
+        controls = [
+            dialog.list_ctrl,
+            dialog.refresh_button,
+            dialog.download_button,
+            dialog.delete_button,
+            dialog.close_button,
+        ]
+        assert all(control.GetName().strip() for control in controls)
+        assert _wait(
+            lambda: not dialog._busy and dialog.list_ctrl.GetItemCount() == 2
+        )
+        assert [file.name for file in dialog.files] == [
+            "cal_fm.cal",
+            "medicao_fm.s2p",
+        ]
+        assert "2 arquivo(s)" in dialog.status_text.GetLabel()
+        dialog.list_ctrl.SetItemState(
+            0, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED
+        )
+        dialog.update_controls()
+        assert dialog.selected_file().name == "cal_fm.cal"
+        assert dialog.download_button.IsEnabled()
+        assert dialog.delete_button.IsEnabled()
+    finally:
+        dialog._closing = True
+        dialog.Destroy()
+        wx.Yield()
+
+
+def test_calibration_records_are_displayed_in_calibration_panel(frame):
+    from vna_acessivel.domain.models import CalibrationSlotRecord
+
+    frame.controller.save_calibration_slot(
+        CalibrationSlotRecord(
+            slot=3,
+            name="Cal FM 2 portas",
+            start_hz=76_000_000,
+            stop_hz=108_000_000,
+            points=401,
+            saved_at="2026-12-18T12:00:00+00:00",
+        )
+    )
+    frame.calibration_panel.refresh_records()
+    text = frame.calibration_panel.records_text.GetValue()
+    assert "Slot 3" in text
+    assert "Cal FM 2 portas" in text
+    assert "401 pontos" in text
+
+
+def test_s21_metrics_and_group_delay_appear_in_results_and_markers(frame):
+    frame.controller.connect_simulated()
+    measurement = frame.controller.scan_s21(
+        SweepConfig(3_000_000, 30_000_000, 21)
+    )
+    frame.set_measurement(measurement)
+    headers = [
+        frame.results_panel.list_ctrl.GetColumn(index).GetText()
+        for index in range(frame.results_panel.list_ctrl.GetColumnCount())
+    ]
+    assert "Atraso de grupo" in headers
+    assert "S21" in frame.results_panel.detail_text.GetValue()
+    assert "atraso de grupo" in frame.results_panel.detail_text.GetValue()
+    assert frame.results_panel.list_ctrl.GetItem(0, 10).GetText() != ""
+    frame.create_marker_from_frequency(3_000_000, False)
+    marker_text = frame.markers_panel.detail_text.GetValue()
+    assert "S21" in marker_text
+    assert "atraso de grupo" in marker_text
+
+
+def test_antenna_analysis_shows_advanced_metrics(frame):
+    frame.controller.connect_simulated()
+    measurement = frame.controller.scan(
+        SweepConfig(76_000_000, 108_000_000, 101)
+    )
+    frame.set_measurement(measurement)
+    frame.antenna_panel._on_analyze(None)
+    text = frame.antenna_panel.result_text.GetValue()
+    assert "Métricas automáticas" in text
+    assert "Largura de banda automática" in text
+    assert "Frequência com X = 0" in text
+    assert "2 portas" in text

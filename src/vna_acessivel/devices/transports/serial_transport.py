@@ -94,6 +94,35 @@ class SerialTransport(Transport):
             "Tempo esgotado aguardando resposta do equipamento."
         )
 
+    def read_exact(self, count: int, timeout: float) -> bytes:
+        if self._serial is None:
+            raise TransportError("A porta serial não está aberta.")
+        if count <= 0:
+            return b""
+        deadline = time.monotonic() + timeout
+        buffer = self._read_buffer
+        while len(buffer) < count:
+            if time.monotonic() >= deadline:
+                raise TransportTimeout(
+                    "Tempo esgotado aguardando resposta binária do equipamento."
+                )
+            remaining = count - len(buffer)
+            try:
+                waiting = self._serial.in_waiting
+                wanted = min(remaining, waiting) if waiting > 0 else 1
+                chunk = self._serial.read(wanted)
+            except Exception as exc:
+                raise TransportError(
+                    f"Falha ao ler da porta serial: {exc}"
+                ) from exc
+            if chunk:
+                buffer.extend(chunk)
+            else:
+                time.sleep(0.01)
+        data = bytes(buffer[:count])
+        self._read_buffer = bytearray(buffer[count:])
+        return data
+
     def reset_input_buffer(self) -> None:
         self._read_buffer = bytearray()
         if self._serial is not None:

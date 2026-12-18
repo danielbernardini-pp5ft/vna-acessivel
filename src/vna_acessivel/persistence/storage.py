@@ -9,6 +9,7 @@ from pathlib import Path
 from ..domain.models import (
     SCHEMA_VERSION,
     AppSettings,
+    CalibrationSlotRecord,
     DeviceInfo,
     Marker,
     Measurement,
@@ -17,6 +18,7 @@ from ..domain.models import (
 )
 
 SETTINGS_FILENAME = "settings.json"
+CALIBRATION_SLOTS_FILENAME = "calibration_slots.json"
 
 
 class StorageError(Exception):
@@ -198,6 +200,95 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         )
     except (OSError, ValueError, TypeError, AttributeError):
         return AppSettings()
+
+
+def calibration_slots_path() -> Path:
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return Path(base) / "VNAAcessivel" / CALIBRATION_SLOTS_FILENAME
+
+
+def _validate_calibration_slot_record(record: CalibrationSlotRecord) -> None:
+    if not 0 <= record.slot <= 4:
+        raise StorageError("O slot de calibração deve estar entre 0 e 4.")
+    if not record.name.strip():
+        raise StorageError("O nome da calibração não pode ficar vazio.")
+    if not record.saved_at.strip():
+        raise StorageError("A data da calibração está vazia.")
+    if record.start_hz <= 0 or record.stop_hz <= record.start_hz:
+        raise StorageError("Faixa de frequência da calibração inválida.")
+    if record.points < 2:
+        raise StorageError("Quantidade de pontos da calibração inválida.")
+
+
+def load_calibration_slots(
+    path: str | Path | None = None,
+) -> list[CalibrationSlotRecord]:
+    target = Path(path) if path else calibration_slots_path()
+    if not target.exists():
+        return []
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    if isinstance(data, dict):
+        items = data.get("slots", [])
+    elif isinstance(data, list):
+        items = data
+    else:
+        return []
+    records: dict[int, CalibrationSlotRecord] = {}
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            record = CalibrationSlotRecord(
+                slot=int(item["slot"]),
+                name=str(item["name"]).strip(),
+                start_hz=int(item["start_hz"]),
+                stop_hz=int(item["stop_hz"]),
+                points=int(item["points"]),
+                saved_at=str(item["saved_at"]),
+            )
+            _validate_calibration_slot_record(record)
+        except (KeyError, TypeError, ValueError, StorageError):
+            continue
+        records[record.slot] = record
+    return [records[slot] for slot in sorted(records)]
+
+
+def save_calibration_slot_record(
+    record: CalibrationSlotRecord, path: str | Path | None = None
+) -> list[CalibrationSlotRecord]:
+    """Grava o registro local, substituindo somente o slot informado."""
+    _validate_calibration_slot_record(record)
+    target = Path(path) if path else calibration_slots_path()
+    records = load_calibration_slots(target)
+    records = [item for item in records if item.slot != record.slot]
+    records.append(record)
+    records.sort(key=lambda item: item.slot)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "slots": [
+            {
+                "slot": item.slot,
+                "name": item.name,
+                "start_hz": item.start_hz,
+                "stop_hz": item.stop_hz,
+                "points": item.points,
+                "saved_at": item.saved_at,
+            }
+            for item in records
+        ]
+    }
+    try:
+        target.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+    except OSError as exc:
+        raise StorageError(
+            f"Não foi possível salvar o registro de calibração: {exc}"
+        ) from exc
+    return records
 
 
 def save_settings(settings: AppSettings, path: str | Path | None = None) -> None:

@@ -73,3 +73,20 @@ def test_write_failure_is_wrapped():
     transport._serial = FailingSerial()
     with pytest.raises(TransportError):
         transport.write(b"info\r")
+
+
+def test_read_exact_returns_exact_bytes_and_preserves_leftover():
+    transport = SerialTransport("COM1")
+    transport._serial = DummySerial(b"\x04\x00\x00\x00DADOSch> ")
+    header = transport.read_exact(8, 1.0)
+    assert header == b"\x04\x00\x00\x00DADO"
+    rest = transport.read_until(b"ch>", 1.0)
+    assert rest == b"Sch>"
+    assert transport._read_buffer == bytearray(b" ")
+
+
+def test_read_exact_times_out_when_incomplete():
+    transport = SerialTransport("COM1")
+    transport._serial = DummySerial(b"ab")
+    with pytest.raises(TransportTimeout):
+        transport.read_exact(4, 0.05)

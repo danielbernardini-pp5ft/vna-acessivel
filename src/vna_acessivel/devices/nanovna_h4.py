@@ -13,10 +13,12 @@ from .base import (
     TransportError,
     TransportTimeout,
 )
-from ..domain.calculations import sort_points
+from ..domain.calculations import parse_battery_millivolts, sort_points
 from ..domain.models import (
+    BatteryStatus,
     DeviceCapabilities,
     DeviceInfo,
+    SdFile,
     SweepConfig,
     SweepPoint,
 )
@@ -24,6 +26,7 @@ from ..domain.models import (
 PROMPT = b"ch>"
 DEFAULT_TIMEOUT = 3.0
 CAL_TIMEOUT = 10.0
+MAX_SD_FILE_BYTES = 32 * 1024 * 1024
 
 _MULTIPLIERS = {
     "": 1.0,
@@ -173,33 +176,209 @@ class NanoVNAH4(Device):
         return self._command("cal")
 
     @_serialized
+    def read_battery_status(self) -> BatteryStatus:
+        """Lê a tensão da bateria pelo comando vbat, quando disponível."""
+        try:
+            raw = self._command("vbat", max(self.default_timeout, 3.0))
+            voltage_mv = parse_battery_millivolts(raw)
+            return BatteryStatus(voltage_mv, raw, voltage_mv is not None)
+        except DeviceError as exc:
+            return BatteryStatus(None, str(exc), False)
+
+    @_serialized
+    def list_sd_files(self) -> list[SdFile]:
+        if not self._connected:
+            raise DeviceError("Conecte o equipamento para listar o cartão SD.")
+        if not self._capabilities.supports_sd_card:
+            raise DeviceError(
+                "Este firmware não oferece a listagem do cartão SD."
+            )
+        response = self._command(
+            "sd_list", max(self.default_timeout, 6.0)
+        ).strip()
+        if not response:
+            return []
+        if "err: no card" in response.lower():
+            raise DeviceError(
+                "Cartão microSD não encontrado ou não inserido no NanoVNA."
+            )
+        lower = response.lower()
+        if (
+            "sd_list?" in lower
+            or "usage:" in lower
+            or "not recognised" in lower
+            or "not recognized" in lower
+        ):
+            raise DeviceError(
+                "Este firmware não oferece a listagem do cartão SD."
+            )
+        files: list[SdFile] = []
+        for raw_line in response.split("\n"):
+            line = raw_line.strip()
+            if not line or line.startswith("ch>"):
+                continue
+            split = line.rfind(" ")
+            if split <= 0:
+                continue
+            name = line[:split].strip()
+            try:
+                size = int(line[split + 1 :].strip())
+            except ValueError:
+                continue
+            if not name or name in (".", ".."):
+                continue
+            files.append(SdFile(name=name, size_bytes=size))
+        return sorted(files, key=lambda item: item.name.casefold())
+
+    @_serialized
+    def read_sd_file(self, name: str) -> bytes:
+        if not self._connected:
+            raise DeviceError("Conecte o equipamento para ler o cartão SD.")
+        self._validate_sd_file_name(name)
+        if not self._capabilities.supports_sd_card:
+            raise DeviceError(
+                "Este firmware não oferece a leitura de arquivos do cartão SD."
+            )
+        command_text = f"sd_read {name}"
+        echo = (command_text + "\r\n").encode("ascii")
+        try:
+            self.transport.reset_input_buffer()
+            self.transport.write((command_text + "\r").encode("ascii"))
+            header = self.transport.read_exact(len(echo) + 4, 8.0)
+            if header[: len(echo)] != echo:
+                rest = self._try_read_until_prompt(2.0)
+                raw = (
+                    (header + rest)
+                    .decode("ascii", errors="replace")
+                    .replace("ch>", "")
+                    .strip()
+                )
+                raise DeviceError(
+                    f"Resposta inesperada ao ler \"{name}\" do cartão SD: "
+                    f"{raw[:160]}"
+                )
+            offset = len(echo)
+            size = (
+                header[offset]
+                | (header[offset + 1] << 8)
+                | (header[offset + 2] << 16)
+                | (header[offset + 3] << 24)
+            )
+            if size > MAX_SD_FILE_BYTES:
+                rest = self._try_read_until_prompt(2.0)
+                raw = (
+                    (header[offset : offset + 4] + rest)
+                    .decode("ascii", errors="replace")
+                    .replace("ch>", "")
+                    .strip()
+                )
+                raise DeviceError(self._describe_sd_read_error(raw, name))
+            if size > 0:
+                timeout = max(10.0, 8.0 + size / 100_000.0)
+                data = self.transport.read_exact(size, timeout)
+            else:
+                data = b""
+            self._try_read_until_prompt(5.0)
+            return data
+        except DeviceError:
+            raise
+        except TransportTimeout as exc:
+            raise DeviceError(
+                f"Tempo esgotado ao ler \"{name}\" do cartão SD."
+            ) from exc
+        except TransportError as exc:
+            self._connected = False
+            raise DeviceError(
+                str(exc) or "Falha de comunicação ao ler o cartão SD."
+            ) from exc
+
+    @_serialized
+    def delete_sd_file(self, name: str) -> str:
+        if not self._connected:
+            raise DeviceError("Conecte o equipamento para excluir do cartão SD.")
+        self._validate_sd_file_name(name)
+        if not self._capabilities.supports_sd_card:
+            raise DeviceError(
+                "Este firmware não oferece a exclusão de arquivos do cartão SD."
+            )
+        response = self._command(
+            "sd_delete " + name, max(self.default_timeout, 6.0)
+        ).strip()
+        if "err: no card" in response.lower():
+            raise DeviceError(
+                "Cartão microSD não encontrado ou não inserido no NanoVNA."
+            )
+        if "delete:" in response.lower() and response.endswith(" OK"):
+            return response
+        raise DeviceError(
+            f"Não foi possível excluir \"{name}\" do cartão SD."
+            + (f" Resposta: {response}" if response else "")
+        )
+
+    def _try_read_until_prompt(self, timeout: float) -> bytes:
+        try:
+            return self.transport.read_until(PROMPT, timeout)
+        except TransportError:
+            return b""
+
+    @staticmethod
+    def _validate_sd_file_name(name: str) -> None:
+        if not name.strip() or len(name) > 48:
+            raise DeviceError(
+                f"Nome de arquivo do cartão SD inválido: \"{name}\"."
+            )
+        if any(
+            ord(char) < 0x20
+            or char in (" ", "\t", '"', "'")
+            for char in name
+        ):
+            raise DeviceError(
+                "O console do NanoVNA não aceita nomes com espaços ou "
+                f"aspas: \"{name}\"."
+            )
+
+    @staticmethod
+    def _describe_sd_read_error(raw: str, name: str) -> str:
+        lower = raw.lower()
+        if "no card" in lower:
+            return "Cartão microSD não encontrado ou não inserido no NanoVNA."
+        if "no file" in lower:
+            return f"Arquivo \"{name}\" não encontrado no cartão SD."
+        if "sd_read?" in lower or "usage:" in lower:
+            return "Este firmware não oferece a leitura de arquivos do cartão SD."
+        return (
+            f"Falha ao ler \"{name}\" do cartão SD. "
+            f"Resposta: {raw[:160]}"
+        )
+
+    @_serialized
     def cal_reset(self) -> str:
         """Redefine o estado atual de calibração."""
         return self._command("cal reset")
 
     @_serialized
     def cal_open(self) -> str:
-        """Coleta o padrão OPEN (S11, CH0)."""
+        """Coleta o padrão OPEN (S11, Porta 1)."""
         return self._command("cal open", max(self.default_timeout, CAL_TIMEOUT))
 
     @_serialized
     def cal_short(self) -> str:
-        """Coleta o padrão SHORT (S11, CH0)."""
+        """Coleta o padrão SHORT (S11, Porta 1)."""
         return self._command("cal short", max(self.default_timeout, CAL_TIMEOUT))
 
     @_serialized
     def cal_load(self) -> str:
-        """Coleta o padrão LOAD de 50 ohms (S11, CH0)."""
+        """Coleta o padrão LOAD de 50 ohms (S11, Porta 1)."""
         return self._command("cal load", max(self.default_timeout, CAL_TIMEOUT))
 
     @_serialized
     def cal_thru(self) -> str:
-        """Coleta o padrão THRU (S21, CH0-CH1)."""
+        """Coleta o padrão THRU (S21, Porta 1-Porta 2)."""
         return self._command("cal thru", max(self.default_timeout, CAL_TIMEOUT))
 
     @_serialized
     def cal_isolation(self) -> str:
-        """Coleta o padrão ISOLN/ISOLATION (S21, carga em CH1)."""
+        """Coleta o padrão ISOLN/ISOLATION (S21, carga na Porta 2)."""
         return self._command("cal isoln", max(self.default_timeout, CAL_TIMEOUT))
 
     @_serialized
@@ -378,6 +557,9 @@ class NanoVNAH4(Device):
         supports_scan = bool(re.search(r"\bscan\b", help_text))
         supports_cal = bool(re.search(r"\bcal\b", help_text))
         supports_s21 = supports_scan
+        supports_sd = bool(re.search(r"\bsd_list\b", help_text)) and bool(
+            re.search(r"\bsd_read\b", help_text)
+        )
         notes: list[str] = []
         min_points = 2
         max_points = None
@@ -409,6 +591,7 @@ class NanoVNAH4(Device):
             supports_scan=supports_scan,
             supports_s21=supports_s21,
             supports_cal_status=supports_cal,
+            supports_sd_card=supports_sd,
             validated=validated,
             notes=tuple(notes),
         )

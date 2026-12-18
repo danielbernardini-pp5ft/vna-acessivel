@@ -123,21 +123,26 @@ def test_calibration_commands_require_connection():
 
 def test_cal_status_after_calibration_steps():
     _, driver, _ = connected_driver()
-    # Estado inicial
+    # Estado inicial calibrado do simulador
     status = driver.read_cal_status()
     assert "cal'ed" in status
 
     # Reset limpa o estado
     driver.cal_reset()
     status = driver.read_cal_status()
-    assert "cal'ed" in status  # fake ainda retorna o texto base
+    assert status == ""
 
-    # Após coletar padrões e fazer DONE
+    # Após coletar OPEN e SHORT o estado reflete os sinalizadores
     driver.cal_open()
+    assert "open" in driver.read_cal_status()
     driver.cal_short()
+    status = driver.read_cal_status()
+    assert "open" in status and "short" in status
     driver.cal_load()
     response = driver.cal_done()
     assert "cal'ed" in response
+    final_status = driver.read_cal_status()
+    assert "load" in final_status and "Es" in final_status and "Er" in final_status
 
 
 def test_full_solt_sequence():

@@ -13,19 +13,29 @@ from ..application.export_service import (
 from ..devices.base import DeviceError
 from ..devices.nanovna_h4 import NanoVNAH4
 from ..devices.transports import FakeTransport, SerialTransport
-from ..domain.calculations import interpolate_at_frequency, nearest_point
+from ..domain.calculations import (
+    SwrMaximum,
+    interpolate_at_frequency,
+    max_swr_point,
+    nearest_point,
+)
 from ..domain.models import (
     AppSettings,
+    BatteryStatus,
+    CalibrationSlotRecord,
     DeviceCapabilities,
     DeviceInfo,
     Marker,
     Measurement,
+    SdFile,
     SweepConfig,
 )
 from ..persistence.storage import (
     StorageError,
+    load_calibration_slots,
     load_measurement,
     load_settings,
+    save_calibration_slot_record,
     save_measurement,
     save_settings,
 )
@@ -293,6 +303,66 @@ class AppController:
         )
         self.log(f"Comparação concluída com {path}.", "info")
         return other, result
+
+    def read_battery_status(self) -> BatteryStatus:
+        if self.device is None:
+            raise DeviceError("Conecte o equipamento para consultar a bateria.")
+        return self.device.read_battery_status()
+
+    def list_sd_files(self) -> list[SdFile]:
+        if self.device is None:
+            raise DeviceError("Conecte o equipamento para listar o cartão SD.")
+        return self.device.list_sd_files()
+
+    def read_sd_file(self, name: str) -> bytes:
+        if self.device is None:
+            raise DeviceError("Conecte o equipamento para ler o cartão SD.")
+        return self.device.read_sd_file(name)
+
+    def delete_sd_file(self, name: str) -> str:
+        if self.device is None:
+            raise DeviceError("Conecte o equipamento para excluir do cartão SD.")
+        return self.device.delete_sd_file(name)
+
+    def load_calibration_slots(self) -> list[CalibrationSlotRecord]:
+        return load_calibration_slots()
+
+    def save_calibration_slot(
+        self, record: CalibrationSlotRecord
+    ) -> list[CalibrationSlotRecord]:
+        records = save_calibration_slot_record(record)
+        self.log(
+            f"Registro local da calibração atualizado: slot {record.slot} "
+            f"({record.name}).",
+            "info",
+        )
+        return records
+
+    def read_current_sweep_config(self) -> SweepConfig | None:
+        if self.device is None:
+            return None
+        try:
+            response = self.device.diagnostic_command("sweep", 3.0)
+        except Exception:
+            return None
+        parts = response.split()
+        if len(parts) < 3:
+            return None
+        try:
+            return SweepConfig(int(parts[0]), int(parts[1]), int(parts[2]))
+        except (TypeError, ValueError):
+            return None
+
+    def verify_calibration_with_load(
+        self, config: SweepConfig
+    ) -> SwrMaximum | None:
+        """Faz varredura de conferência sem substituir a medição atual."""
+        if self.device is None:
+            raise DeviceError(
+                "Conecte o equipamento para conferir a calibração com a carga LOAD."
+            )
+        points = self.device.scan(config)
+        return max_swr_point(points)
 
     def read_cal_status(self) -> str:
         if self.device is None:

@@ -125,6 +125,7 @@ class MainFrame(wx.Frame):
         self.ID_ABOUT = wx.NewIdRef()
         self.ID_CAL_STATUS = wx.NewIdRef()
         self.ID_CHECK_UPDATES = wx.NewIdRef()
+        self.ID_SD_CARD = wx.NewIdRef()
         self.ID_CONNECT = wx.NewIdRef()
         self.ID_DISCONNECT = wx.NewIdRef()
 
@@ -159,6 +160,7 @@ class MainFrame(wx.Frame):
         tools_menu = wx.Menu()
         tools_menu.Append(self.ID_HISTORY, "Abrir histórico de eventos\tCtrl+L")
         tools_menu.Append(self.ID_CAL_STATUS, "Consultar estado da calibração")
+        tools_menu.Append(self.ID_SD_CARD, "Abrir cartão SD do NanoVNA...")
         tools_menu.Append(self.ID_CHECK_UPDATES, "Verificar atualizações...")
         menu_bar.Append(tools_menu, "&Ferramentas")
 
@@ -187,6 +189,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self._on_about, id=self.ID_ABOUT)
         self.Bind(wx.EVT_MENU, self._on_cal_status_menu, id=self.ID_CAL_STATUS)
         self.Bind(wx.EVT_MENU, self._on_check_updates, id=self.ID_CHECK_UPDATES)
+        self.Bind(wx.EVT_MENU, self._on_sd_card_menu, id=self.ID_SD_CARD)
 
     def _build_panels(self) -> None:
         self.notebook = wx.Notebook(self)
@@ -325,6 +328,7 @@ class MainFrame(wx.Frame):
         self.equipment_panel.set_busy(False)
         self.equipment_panel.set_connected(True)
         self.equipment_panel.update_device(info, capabilities, port)
+        self.equipment_panel.start_battery_read()
         self.measurement_panel.update_capabilities(capabilities)
         self.measurement_panel.set_connected(True)
         self.measurement_panel.set_status(
@@ -859,6 +863,18 @@ class MainFrame(wx.Frame):
         self.notebook.SetSelection(PAGE_CALIBRATION)
         self.read_calibration_status()
 
+    def _on_sd_card_menu(self, event: wx.CommandEvent) -> None:
+        self.open_sd_card_dialog()
+
+    def open_sd_card_dialog(self) -> None:
+        from .sd_card_dialog import SdCardDialog
+
+        dialog = SdCardDialog(self, self)
+        try:
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+
     def _on_help(self, event: wx.CommandEvent) -> None:
         text = (
             "Ajuda rápida do VNA Acessível\n\n"
@@ -870,10 +886,25 @@ class MainFrame(wx.Frame):
             "3. Na aba Resultados, percorra os pontos com as setas. O ponto "
             "selecionado é descrito no campo de detalhes.\n"
             "4. Crie marcadores com Ctrl+M ou pela frequência.\n"
-            "5. Use a aba Antenas para analisar menor ROE, frequência-alvo e "
-            "largura de banda.\n"
-            "6. Para medir transmissão entre as portas 1 e 2, use a aba S21.\n"
-            "7. Salve com Ctrl+S e exporte CSV, TXT ou Touchstone pelo menu Arquivo.\n\n"
+            "5. Use a aba Antenas para analisar menor ROE, frequência-alvo, "
+            "largura de banda automática, fator Q estimado, frequência com X = 0, "
+            "pico e largura de banda de S21. S21, atraso de grupo e largura de "
+            "banda de S21 só são válidos com calibração de 2 portas na faixa medida.\n"
+            "6. Para medir transmissão entre as portas 1 e 2, use a aba S21. "
+            "O atraso de grupo aparece nos pontos e marcadores quando há S21.\n"
+            "7. Para calibrar passo a passo, use a aba Calibração e o botão "
+            "Abrir assistente de calibração. Escolha OSL de 1 porta ou "
+            "OSL + THRU + ISOLN de 2 portas. O assistente usa Porta 1 e Porta 2, "
+            "confere o estado da calibração após cada etapa e exige ROE máxima "
+            "de até 1,50:1 na carga de 50 Ω na Porta 1 para aprovar a conferência "
+            "em hardware real. No simulador, a conferência física não é feita.\n"
+            "8. Na aba Equipamento, o botão Ler bateria consulta vbat e mostra a "
+            "tensão e a estimativa de carga Li-ion, ou não disponível.\n"
+            "9. Em Ferramentas > Abrir cartão SD do NanoVNA, liste, baixe e exclua "
+            "arquivos do microSD. O console USB do firmware 1.2.44 tem sd_list, "
+            "sd_read e sd_delete, mas não tem sd_write: para salvar, abrir ou "
+            "carregar .cal, use o menu SD CARD do próprio NanoVNA.\n"
+            "10. Salve com Ctrl+S e exporte CSV, TXT ou Touchstone pelo menu Arquivo.\n\n"
             "Atalhos:\n"
             "Ctrl+O abrir; Ctrl+S salvar; Ctrl+Shift+C conectar; "
             "Ctrl+Shift+D desconectar; F5 medir; Esc cancelar; "
@@ -887,9 +918,10 @@ class MainFrame(wx.Frame):
             "Segurança: o NanoVNA não é instrumento de alta potência. Não conecte "
             "a saída de um transmissor diretamente ao equipamento. Desconecte "
             "cabos e antenas quando não estiver medindo.\n\n"
-            "Calibração: sequência OPEN, SHORT, LOAD, ISOLN, THRU e DONE está "
-            "disponível pela aba Calibração, controlada pelo computador via serial.\n"
-            "Validação com hardware real do NanoVNA-H4 ainda é necessária.\n\n"
+            "Calibração: os botões manuais OPEN, SHORT, LOAD, ISOLN, THRU e DONE "
+            "continuam na aba Calibração, junto com o assistente guiado e o "
+            "registro local dos slots 0 a 4. Validação das funções novas com "
+            "hardware real do NanoVNA-H4 ainda é necessária.\n\n"
             "Limitações: TDR e Bluetooth não são implementados nem simulados "
             "sem validação de hardware e protocolo."
         )

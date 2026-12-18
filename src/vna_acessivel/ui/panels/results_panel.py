@@ -4,10 +4,14 @@ from typing import TYPE_CHECKING
 
 import wx
 
-from ...domain.calculations import nearest_point
+from ...domain.calculations import (
+    group_delay_seconds_at_point,
+    nearest_point,
+)
 from ...domain.formatting import (
     format_angle,
     format_db,
+    format_group_delay,
     format_measurement_summary,
     format_ohms,
     format_point,
@@ -32,6 +36,7 @@ class ResultsPanel(wx.Panel):
         ("RL (dB)", 100),
         ("S11 (dB)", 100),
         ("Fase S11 (graus)", 120),
+        ("Atraso de grupo", 120),
     )
 
     def __init__(self, parent: wx.Window, frame: "MainFrame") -> None:
@@ -137,6 +142,14 @@ class ResultsPanel(wx.Panel):
             self.list_ctrl.SetItem(
                 row, 9, format_angle(metrics.s11_phase_deg, decimals)
             )
+            group_delay = (
+                group_delay_seconds_at_point(self.points, index)
+                if point.s21 is not None
+                else None
+            )
+            self.list_ctrl.SetItem(
+                row, 10, format_group_delay(group_delay, decimals)
+            )
         self.summary_text.SetValue(format_measurement_summary(measurement, decimals))
         self.summary_text.SetInsertionPoint(0)
         self.detail_text.SetValue("")
@@ -187,8 +200,16 @@ class ResultsPanel(wx.Panel):
         if self.measurement is None or index < 0 or index >= len(self.points):
             return
         point = self.points[index]
+        group_delay = (
+            group_delay_seconds_at_point(self.points, index)
+            if point.s21 is not None
+            else None
+        )
         text = format_point(
-            point, self.measurement.z0, self.frame.settings.decimal_places
+            point,
+            self.measurement.z0,
+            self.frame.settings.decimal_places,
+            group_delay,
         )
         self.detail_text.SetValue(text)
         self.detail_text.SetInsertionPoint(0)

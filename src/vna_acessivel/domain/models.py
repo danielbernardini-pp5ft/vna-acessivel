@@ -67,6 +67,29 @@ class DeviceInfo:
 
 
 @dataclass(frozen=True)
+class BatteryStatus:
+    voltage_mv: int | None = None
+    raw: str = ""
+    supported: bool = False
+
+
+@dataclass(frozen=True)
+class SdFile:
+    name: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
+class CalibrationSlotRecord:
+    slot: int
+    name: str
+    start_hz: int
+    stop_hz: int
+    points: int
+    saved_at: str
+
+
+@dataclass(frozen=True)
 class DeviceCapabilities:
     min_frequency_hz: int | None = None
     max_frequency_hz: int | None = None
@@ -75,6 +98,7 @@ class DeviceCapabilities:
     supports_scan: bool = False
     supports_s21: bool = False
     supports_cal_status: bool = False
+    supports_sd_card: bool = False
     validated: bool = False
     notes: tuple[str, ...] = ()
 

@@ -39,7 +39,7 @@ O projeto foi pensado inicialmente para o NanoVNA-H4. Outros modelos da família
 
 ### Instalador pronto
 
-O instalador fica em `dist\VNA-Acessivel-Setup-0.2.2.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
+O instalador fica em `dist\VNA-Acessivel-Setup-0.3.0.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
 
 Também é possível baixar o instalador na página de Releases do GitHub:
 https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
@@ -47,7 +47,7 @@ https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
 Para instalar sem interação pela linha de comando:
 
 ```powershell
-& ".\dist\VNA-Acessivel-Setup-0.2.2.exe" /S
+& ".\dist\VNA-Acessivel-Setup-0.3.0.exe" /S
 ```
 
 ### Executável portátil
@@ -98,7 +98,7 @@ Depois de gerar o executável portátil e com o NSIS instalado:
 makensis installer\vna_acessivel.nsi
 ```
 
-O resultado é `dist\VNA-Acessivel-Setup-0.2.2.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
+O resultado é `dist\VNA-Acessivel-Setup-0.3.0.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
 
 ## Conexão USB serial
 
@@ -125,11 +125,15 @@ O programa verifica atualizações no GitHub Releases do repositório `danielber
 - Você também pode verificar manualmente pelo menu **Ferramentas > Verificar atualizações...** ou pelo botão **Verificar atualizações** na aba **Ferramentas**.
 - Sem internet ou se a consulta falhar, o programa continua funcionando normalmente e registra o aviso no log.
 - Ao executar pelo código-fonte, a verificação automática não é feita; a verificação manual baixa o instalador, mas não fecha o programa.
-- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.2.2.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
+- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.0.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
+
+## Bateria do NanoVNA
+
+Na aba **Equipamento**, o programa consulta o comando `vbat` e mostra a tensão da bateria com rótulo acessível, por exemplo `4.123 V (estimativa 91%)`. O botão **Ler bateria** repete a leitura; ao conectar, a leitura também é feita em segundo plano. A resposta pode vir como `4123mV` ou `4,123 V`. Se o firmware não suportar o comando ou não responder, o programa mostra `não disponível` sem travar. A estimativa de carga considera uma célula Li-ion entre 3300 mV (0%) e 4200 mV (100%), limitada entre 0% e 100%.
 
 ## Calibração
 
-A calibração corrige os erros da porta 1 (S11) e, opcionalmente, da transmissão (S21).
+A calibração corrige os erros da porta 1 (S11) e, opcionalmente, da transmissão (S21). Os textos usam **Porta 1** e **Porta 2**, como no NanoVNA.
 
 ### Padrões necessários
 
@@ -152,14 +156,36 @@ A calibração corrige os erros da porta 1 (S11) e, opcionalmente, da transmiss�
 
 A calibração salva no slot 0 foi validada em hardware real, incluindo desligar e ligar o aparelho e recuperar com `recall 0`.
 
+### Assistente de calibração guiado
+
+Na aba **Calibração**, o botão **Abrir assistente de calibração** mantém os botões manuais e oferece dois fluxos acessíveis:
+
+- **OSL (1 porta):** 7 etapas — preparar faixa, OPEN, SHORT, LOAD, finalizar, conferir com LOAD e salvar.
+- **OSL + THRU + ISOLN (2 portas):** 9 etapas — preparar faixa, OPEN, SHORT, LOAD, THRU, ISOLN, finalizar, conferir com LOAD e salvar. Esse tipo inclui S21.
+
+O assistente aceita início e fim em MHz, quantidade de pontos (sugerido 401), slot de destino de 0 a 4 e nome da calibração. Antes de preparar, pede confirmação porque aplica a faixa, redefine a calibração ativa e apaga a calibração atual do NanoVNA. Depois de aplicar com `sweep`, lê a faixa de volta e confere se início, fim e pontos são iguais aos solicitados; em seguida executa `cal reset` e valida `cal`. Após cada coleta, lê `cal` e valida os sinalizadores (`open`; `open short`; `open short load`; `open short load thru`; `open short load thru isoln`; no DONE, `load Es Er cal'ed` para OSL e com `Et` para 2 portas) e liga a correção com `cal on`. Em caso de erro, mostra a resposta do equipamento, não avança e informa que a calibração ficou incompleta.
+
+A conferência final pede a carga LOAD de 50 Ω na Porta 1, faz uma varredura na faixa calibrada, calcula a ROE máxima e a frequência e aprova somente se a ROE máxima for menor ou igual a 1,50:1. No simulador, o fluxo é concluído e o programa informa que a conferência física com LOAD não foi realizada. Antes de salvar, pede confirmação e avisa que o conteúdo do slot será substituído. O salvamento usa `save <slot>` e grava um registro local em `%APPDATA%\VNAAcessivel\calibration_slots.json` com slot, nome, frequência inicial, frequência final, pontos e data/hora; esse registro aparece na aba Calibração e substitui somente o mesmo slot.
+
+As funções novas do assistente foram testadas no simulador; a validação com o NanoVNA físico ainda está pendente.
+
 ## Realização de medições
 
 - Aba **Medição**: escolha Início e Fim em MHz, quantidade de pontos e pressione **Iniciar varredura (F5)**. **Cancelar (Esc)** interrompe.
 - Aba **Resultados**: resumo, tabela de pontos, pior/melhor ROE e detalhes.
-- Aba **Antenas**: análise de ROE em faixas de radioamador e informações úteis para antenas.
-- Aba **Marcadores**: crie marcadores em frequências específicas (atalho `Ctrl+M` no ponto atual).
-- Aba **S21**: conecte o dispositivo sob teste entre a porta 1 (entrada) e a porta 2 (saída), informe a faixa, os pontos e pressione **Medir transmissão S21**. O resultado mostra maior e menor transmissão (dB) e uma tabela com frequência, |S21|, dB e fase. Use **Copiar resultado S21** para copiar o texto.
+- Aba **Antenas**: análise de ROE em faixas de radioamador e informações úteis para antenas. A análise mostra também as métricas avançadas: largura de banda automática da região contínua com ROE menor ou igual ao limite ao redor da ressonância (início, fim, largura e aviso quando atinge o limite da varredura), fator Q estimado da ressonância (frequência dividida pela largura de banda), frequência interpolada em que a reatância X cruza zero mais próxima da ressonância, pico de ganho de S21 em dB e frequência, largura de banda de -3 dB do S21, Q estimado do S21 e aviso quando essa largura atinge o limite da varredura.
+- Aba **Marcadores**: crie marcadores em frequências específicas (atalho `Ctrl+M` no ponto atual). Quando há S21, o detalhe do ponto e do marcador mostra S21 em dB, |S21|, fase de S21 e atraso de grupo (diferença central com vizinhos, diferença simples nas bordas e fase corrigida entre -π e π; só é calculado com S21).
+- Aba **S21**: conecte o dispositivo sob teste entre a porta 1 (entrada) e a porta 2 (saída), informe a faixa, os pontos e pressione **Medir transmissão S21**. O resultado mostra maior e menor transmissão (dB) e uma tabela com frequência, |S21|, dB, fase e atraso de grupo. Use **Copiar resultado S21** para copiar o texto.
+- **Atenção:** S21, atraso de grupo e largura de banda de S21 só são válidos com calibração de 2 portas (THRU + ISOLN) na faixa medida.
 - A aba **Histórico** mostra os eventos da sessão.
+
+## Cartão microSD do NanoVNA
+
+Em **Ferramentas > Abrir cartão SD do NanoVNA...** ou pelo botão **Cartão SD do NanoVNA**, o programa abre um painel acessível e redimensionável para listar arquivos com nome e tamanho, baixar o arquivo selecionado com diálogo de salvar do Windows gravando os bytes binários sem alteração, excluir arquivo somente após confirmação e atualizar a lista.
+
+O slot microSD serve para guardar calibrações (`.cal`), medições S1P/S2P, capturas de tela, despejo de firmware e scripts. **Pelo console USB do firmware 1.2.44 existem somente `sd_list`, `sd_read` e `sd_delete`; não existe `sd_write`.** Para salvar, abrir ou carregar um arquivo `.cal`, use o menu **SD CARD** do próprio NanoVNA. O programa detecta o suporte pelos comandos `sd_list` e `sd_read` no texto de `help` do equipamento.
+
+A leitura binária envia `sd_read <nome>\r`, lê o eco `<comando>\r\n`, lê 4 bytes em little-endian com o tamanho, lê exatamente essa quantidade de bytes, consome o prompt `ch>` e preserva bytes extras no buffer para o próximo comando. O conteúdo binário não é lido como texto até `ch>`, pois o arquivo pode conter `ch>` ou quebras de linha. Erros tratados: `err: no card` (cartão não encontrado ou não inserido), `err: no file` (arquivo não encontrado), firmware sem suporte, resposta inesperada e limite de segurança de 32 MB. Nomes com espaços, aspas, caracteres de controle ou mais de 48 caracteres são recusados porque o console separa argumentos por espaço. A exclusão nunca ocorre sem confirmação; os testes automáticos usam apenas o cartão simulado e nunca apagam arquivos de um cartão real.
 
 ## Exportação dos resultados
 
@@ -208,6 +234,9 @@ As configurações ficam em `%APPDATA%\VNAAcessivel\settings.json`. Esses arquiv
 - A atualização automática depende do GitHub Releases estar acessível e de o Release ter um instalador `.exe` com `Setup` no nome. Ela atualiza apenas a versão instalada pelo instalador; não atualiza a execução pelo código-fonte.
 - A calibração de transmissão (THRU) foi validada com cabo curto entre as portas. **ISOLN** está disponível, mas não foi validada em hardware real.
 - Os limites de frequência/pontos do aparelho real podem não ser lidos automaticamente pelo firmware; o programa não impede todos os valores fora do limite antes de enviar ao aparelho. Foram testados 50 kHz a 1,5 GHz e 401 pontos.
+- **Não há gravação de `.cal` no microSD pelo console USB do firmware 1.2.44**, porque não existe `sd_write`. Para salvar, abrir ou carregar `.cal`, use o menu SD CARD do NanoVNA; o painel do programa apenas lista, baixa (leitura binária) e exclui arquivos.
+- Assistente de calibração, leitura de bateria, métricas avançadas e cartão SD foram implementados e testados no simulador; a validação em hardware real dessas funções novas ainda está pendente. A conferência do assistente no simulador não é conferência física.
+- A estimativa de carga da bateria é aproximada (Li-ion de célula única entre 3300 mV e 4200 mV) e não substitui medição do fabricante.
 - Medições não são salvas automaticamente; use Salvar.
 - O simulador serve para testes de interface e lógica, mas não substitui a validação com o aparelho físico.
 - Não há suporte a outros modelos de VNA nem a múltiplos dispositivos simultâneos.
@@ -225,13 +254,15 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Cobertura atual: **187 testes aprovados, sem falhas**, incluindo:
+Cobertura atual: **247 testes coletados**; nesta execução, 235 foram aprovados e 12 testes de fala real do NVDA foram pulados porque o Visualizador de Fala não estava aberto. Incluem:
 
 - atualização automática (comparação de versões, escolha do instalador, download com verificação de tamanho e SHA-256, script de instalação silenciosa e diálogo acessível);
-- cálculos de ROE, impedância, S11 e S21;
-- driver NanoVNA-H4 e transporte serial;
-- calibração e faixa de varredura;
-- persistência JSON e exportações CSV, TXT e Touchstone;
+- cálculos de ROE, impedância, S11, S21, atraso de grupo, X = 0, largura de banda automática, fator Q, pico e largura de -3 dB de S21;
+- driver NanoVNA-H4, transporte serial com leitura binária exata e buffer preservado;
+- bateria (`vbat`), respostas em mV ou V e estimativa Li-ion;
+- cartão SD simulado: listagem, leitura binária com `\r\nch>` no conteúdo, exclusão, arquivo inexistente, sem cartão, nome inválido e ausência de suporte;
+- calibração, faixa de varredura, assistente guiado OSL e OSL+THRU+ISOLN, validação de sinalizadores, conferência com LOAD e registro persistente por slot;
+- persistência JSON, registro de calibração e exportações CSV, TXT e Touchstone;
 - controlador, análise de antenas e marcadores;
 - acessibilidade da interface;
 - testes com leitor de tela NVDA e Visualizador de Fala (podem ser pulados se o Visualizador de Fala não estiver aberto);

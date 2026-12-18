@@ -223,27 +223,27 @@ def test_help_dialog_contents_spoken(nvda_speech):
         (
             "Coletar padrão OPEN",
             "Calibração - OPEN",
-            "Conecte o padrão OPEN na porta CH0.",
+            "Conecte o padrão OPEN na Porta 1.",
         ),
         (
             "Coletar padrão SHORT",
             "Calibração - SHORT",
-            "Conecte o padrão SHORT na porta CH0.",
+            "Conecte o padrão SHORT na Porta 1.",
         ),
         (
             "Coletar padrão LOAD",
             "Calibração - LOAD",
-            "Conecte a carga LOAD de 50 ohms na porta CH0.",
+            "Conecte a carga LOAD de 50 ohms na Porta 1.",
         ),
         (
             "Coletar padrão THRU",
             "Calibração - THRU",
-            "Conecte um cabo coaxial entre as portas CH0 e CH1.",
+            "Conecte um cabo coaxial entre a Porta 1 e a Porta 2.",
         ),
         (
             "Coletar padrão ISOLN",
             "Calibração - ISOLN",
-            "Conecte a carga LOAD de 50 ohms na porta CH1.",
+            "Conecte a carga LOAD de 50 ohms na Porta 2.",
         ),
         (
             "Redefinir calibração",

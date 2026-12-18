@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING
 
 import wx
 
-from ...domain.models import DeviceCapabilities, DeviceInfo
+from ...domain.formatting import format_battery_reading
+from ...domain.models import BatteryStatus, DeviceCapabilities, DeviceInfo
 
 if TYPE_CHECKING:
     from ..main_frame import MainFrame
@@ -53,6 +55,24 @@ class EquipmentPanel(wx.Panel):
         box.Add(button_row, 0, wx.ALL, 6)
         main.Add(box, 0, wx.EXPAND | wx.ALL, 8)
 
+        battery_box_ctrl = wx.StaticBox(self, label="Bateria do NanoVNA")
+        battery_box = wx.StaticBoxSizer(battery_box_ctrl, wx.HORIZONTAL)
+        self.battery_text = wx.StaticText(
+            battery_box_ctrl,
+            label="Bateria do NanoVNA: desconectado.",
+            name="Bateria do NanoVNA: tensão e carga estimada",
+        )
+        self.battery_text.SetName("Bateria do NanoVNA: tensão e carga estimada")
+        self.read_battery_button = wx.Button(
+            battery_box_ctrl,
+            label="Ler bateria",
+            name="Ler bateria do NanoVNA",
+        )
+        self.read_battery_button.SetName("Ler bateria do NanoVNA")
+        battery_box.Add(self.battery_text, 1, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 6)
+        battery_box.Add(self.read_battery_button, 0, wx.ALL, 6)
+        main.Add(battery_box, 0, wx.EXPAND | wx.ALL, 8)
+
         info_box_ctrl = wx.StaticBox(self, label="Informações do equipamento")
         info_box = wx.StaticBoxSizer(info_box_ctrl, wx.VERTICAL)
         self.info_text = wx.TextCtrl(
@@ -81,6 +101,7 @@ class EquipmentPanel(wx.Panel):
         self.connect_button.Bind(wx.EVT_BUTTON, self._on_connect)
         self.disconnect_button.Bind(wx.EVT_BUTTON, self._on_disconnect)
         self.simulated_check.Bind(wx.EVT_CHECKBOX, self._on_simulated_changed)
+        self.read_battery_button.Bind(wx.EVT_BUTTON, self._on_read_battery)
         self.refresh_ports()
         self.set_connected(False)
 
@@ -121,6 +142,54 @@ class EquipmentPanel(wx.Panel):
         self.disconnect_button.Enable(connected)
         self.port_choice.Enable(not connected)
         self.simulated_check.Enable(not connected)
+        self.read_battery_button.Enable(connected)
+        if not connected:
+            self.battery_text.SetLabel("Bateria do NanoVNA: desconectado.")
+
+    def _on_read_battery(self, event: wx.CommandEvent) -> None:
+        self.start_battery_read(announce_errors=True)
+
+    def start_battery_read(self, announce_errors: bool = False) -> None:
+        if not self.frame.controller.is_connected:
+            self.update_battery(None)
+            return
+        self.read_battery_button.Enable(False)
+        self.battery_text.SetLabel("Bateria do NanoVNA: consultando...")
+
+        def work() -> None:
+            try:
+                status = self.frame.controller.read_battery_status()
+            except Exception as exc:
+                status = BatteryStatus(None, str(exc), False)
+            wx.CallAfter(self._battery_read_done, status, announce_errors)
+
+        threading.Thread(
+            target=work, daemon=True, name="vna-battery"
+        ).start()
+
+    def _battery_read_done(
+        self, status: BatteryStatus, announce_errors: bool
+    ) -> None:
+        if not self.frame.controller.is_connected:
+            return
+        self.read_battery_button.Enable(True)
+        self.update_battery(status)
+        if announce_errors and not status.supported:
+            self.frame.log(
+                "Bateria do NanoVNA: não disponível."
+                + (f" Resposta: {status.raw}" if status.raw else ""),
+                "aviso",
+            )
+
+    def update_battery(self, status: BatteryStatus | None) -> None:
+        if status is None or not status.supported:
+            self.battery_text.SetLabel("Bateria do NanoVNA: não disponível.")
+            return
+        self.battery_text.SetLabel(
+            "Bateria do NanoVNA: "
+            + format_battery_reading(status.voltage_mv)
+            + "."
+        )
 
     def update_device(
         self, info: DeviceInfo, capabilities: DeviceCapabilities, port: str
@@ -156,6 +225,10 @@ class EquipmentPanel(wx.Panel):
             + ("sim" if capabilities.supports_cal_status else "não detectado")
         )
         lines.append(
+            "Cartão SD (sd_list/sd_read): "
+            + ("detectado" if capabilities.supports_sd_card else "não detectado")
+        )
+        lines.append(
             "Validação com hardware real: "
             + ("registrada" if capabilities.validated else "pendente")
         )
@@ -171,6 +244,7 @@ class EquipmentPanel(wx.Panel):
 
     def clear_device(self) -> None:
         self.info_text.SetValue("")
+        self.battery_text.SetLabel("Bateria do NanoVNA: desconectado.")
 
     def _on_refresh(self, event: wx.CommandEvent) -> None:
         self.refresh_ports()
