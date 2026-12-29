@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING
 import wx
 
 from ...application.analysis import format_analysis, format_comparison
-from ...domain.formatting import format_measurement_summary
-from ..util import copy_text, parse_mhz
+from ...domain.calculations import min_swr_point, sort_points, swr_from_gamma
+from ...domain.formatting import format_measurement_summary, format_swr
+from ..analysis_graph import AnalysisGraphPanel
+from ..util import copy_text, parse_mhz, wrap_text_for_control
 
 if TYPE_CHECKING:
     from ..main_frame import MainFrame
@@ -17,10 +19,12 @@ class AntennaPanel(wx.Panel):
     def __init__(self, parent: wx.Window, frame: "MainFrame") -> None:
         super().__init__(parent)
         self.frame = frame
+        self._analysis_result = None
         self._build()
 
     def _build(self) -> None:
         main = wx.BoxSizer(wx.VERTICAL)
+        self.main_sizer = main
 
         form_box_ctrl = wx.StaticBox(self, label="Parâmetros da análise")
         form_box = wx.StaticBoxSizer(form_box_ctrl, wx.VERTICAL)
@@ -65,6 +69,33 @@ class AntennaPanel(wx.Panel):
         form_box.Add(button_row, 0, wx.ALL, 6)
         main.Add(form_box, 0, wx.EXPAND | wx.ALL, 8)
 
+        self.graph_section = wx.Panel(
+            self, name="Seção do gráfico da análise"
+        )
+        graph_box_ctrl = wx.StaticBox(
+            self.graph_section, label="Gráfico da análise (ROE × frequência)"
+        )
+        graph_box = wx.StaticBoxSizer(graph_box_ctrl, wx.VERTICAL)
+        self.graph_description = wx.StaticText(
+            graph_box_ctrl,
+            label="",
+            name="Descrição do gráfico da análise",
+        )
+        self.graph_description.SetName("Descrição do gráfico da análise")
+        self._graph_description_text = ""
+        graph_box.Add(
+            self.graph_description, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 6
+        )
+        self.graph = AnalysisGraphPanel(graph_box_ctrl, self.frame)
+        graph_box.Add(self.graph, 1, wx.EXPAND | wx.ALL, 6)
+        graph_section_sizer = wx.BoxSizer(wx.VERTICAL)
+        graph_section_sizer.Add(graph_box, 1, wx.EXPAND | wx.ALL, 2)
+        self.graph_section.SetSizer(graph_section_sizer)
+        self.graph_section.Show(False)
+        main.Add(
+            self.graph_section, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8
+        )
+
         result_box_ctrl = wx.StaticBox(self, label="Resultado da análise")
         result_box = wx.StaticBoxSizer(result_box_ctrl, wx.VERTICAL)
         self.result_text = wx.TextCtrl(
@@ -73,27 +104,28 @@ class AntennaPanel(wx.Panel):
             name="Resultado da análise de antena",
         )
         self.result_text.SetName("Resultado da análise de antena")
+        self.result_text.SetMinSize((-1, 70))
         result_box.Add(self.result_text, 1, wx.EXPAND | wx.ALL, 6)
         main.Add(result_box, 1, wx.EXPAND | wx.ALL, 8)
 
-        note = wx.StaticText(
-            self,
-            label=(
-                "A análise considera apenas os pontos medidos. Interpolações e "
-                "estimativas são identificadas. O resultado depende da calibração, "
-                "cabos, conectores, montagem e ambiente."
-            ),
+        self._note_raw_text = (
+            "A análise considera apenas os pontos medidos. Interpolações e "
+            "estimativas são identificadas. O resultado depende da calibração, "
+            "cabos, conectores, montagem e ambiente."
         )
-        note.Wrap(760)
-        main.Add(note, 0, wx.ALL, 12)
+        self.note_text = wx.StaticText(self, label=self._note_raw_text)
+        self._graph_wrap_key = None
+        main.Add(self.note_text, 0, wx.ALL, 12)
 
         self.SetSizer(main)
         self.analyze_button.Bind(wx.EVT_BUTTON, self._on_analyze)
         self.compare_button.Bind(wx.EVT_BUTTON, self._on_compare)
         self.copy_button.Bind(wx.EVT_BUTTON, self._on_copy)
+        self.graph_section.Bind(wx.EVT_SIZE, self._on_graph_size)
         self.set_measurement(None)
 
     def set_measurement(self, measurement) -> None:
+        self._analysis_result = None
         enabled = measurement is not None
         self.analyze_button.Enable(enabled)
         self.compare_button.Enable(enabled)
@@ -107,6 +139,122 @@ class AntennaPanel(wx.Panel):
             self.result_text.SetValue(
                 "Faça ou carregue uma medição para analisar a antena."
             )
+        self.refresh_graph_visibility()
+
+    def _on_graph_size(self, event: wx.SizeEvent) -> None:
+        event.Skip()
+        self.rewrap_text()
+
+    def rewrap_text(self) -> None:
+        width = max(240, self.graph_section.GetClientSize().width - 64)
+        note_width = max(240, self.GetClientSize().width - 40)
+        key = (
+            width,
+            note_width,
+            self.graph_description.GetFont().GetPointSize(),
+            self._graph_description_text,
+            self.note_text.GetFont().GetPointSize(),
+        )
+        if getattr(self, "_graph_wrap_key", None) == key:
+            return
+        self._graph_wrap_key = key
+        self.graph_description.SetLabel(
+            wrap_text_for_control(
+                self.graph_description, self._graph_description_text, width
+            )
+        )
+        self.note_text.SetLabel(
+            wrap_text_for_control(
+                self.note_text, self._note_raw_text, note_width
+            )
+        )
+
+    def refresh_graph_visibility(self) -> None:
+        show = bool(self.frame.settings.show_analysis_graph)
+        self.main_sizer.Show(self.graph_section, show)
+        self.graph_section.Show(show)
+        if show:
+            self._refresh_graph()
+        else:
+            self.graph.set_data(None)
+        self.Layout()
+        self.graph_section.Layout()
+
+    def _refresh_graph(self) -> None:
+        measurement = self.frame.measurement
+        if measurement is None or not measurement.points:
+            self._graph_description_text = (
+                "Gráfico de ROE por frequência sem medição. Faça ou carregue "
+                "uma medição para exibir o gráfico."
+            )
+            self._graph_wrap_key = None
+            self.rewrap_text()
+            self.graph.set_data(None)
+            return
+        try:
+            limit = self._parse_limit()
+        except ValueError:
+            limit = 2.0
+        try:
+            target = self._parse_target()
+        except ValueError:
+            target = None
+        result = self._analysis_result
+        self.graph.set_data(measurement, result, limit, target)
+        self._graph_description_text = self._build_graph_description(
+            measurement, result, limit, target
+        )
+        self._graph_wrap_key = None
+        self.rewrap_text()
+
+    def _build_graph_description(
+        self, measurement, result, limit: float, target: int | None
+    ) -> str:
+        points = sort_points(list(measurement.points))
+        if not points:
+            return "Gráfico sem pontos de medição."
+        start_hz = points[0].frequency_hz
+        stop_hz = points[-1].frequency_hz
+        parts = [
+            "Gráfico de ROE por frequência, "
+            f"de {start_hz / 1e6:.2f} a {stop_hz / 1e6:.2f} MHz.",
+            "Linha grossa: ROE medida.",
+            f"Linha tracejada: limite {format_swr(limit)}.",
+        ]
+        if result is not None:
+            parts.append(
+                "Menor ROE: "
+                f"{format_swr(result.min_swr)} em "
+                f"{result.min_frequency_hz / 1e6:.2f} MHz."
+            )
+            band_start = getattr(result, "band_start_hz", None)
+            band_end = getattr(result, "band_end_hz", None)
+            if band_start is not None and band_end is not None:
+                parts.append(
+                    "Faixa dentro do limite (área destacada): "
+                    f"{band_start / 1e6:.2f} a {band_end / 1e6:.2f} MHz."
+                )
+        else:
+            best = min_swr_point(points)
+            if best is not None:
+                best_point, best_swr = best
+                parts.append(
+                    "Menor ROE: "
+                    f"{format_swr(best_swr)} em "
+                    f"{best_point.frequency_hz / 1e6:.2f} MHz."
+                )
+        if target is not None:
+            parts.append(f"Frequência-alvo: {target / 1e6:.2f} MHz.")
+        finite_values = [
+            value
+            for value in (swr_from_gamma(point.s11) for point in points)
+            if math.isfinite(value)
+        ]
+        if finite_values and max(finite_values) > 10.0:
+            parts.append(
+                "No desenho, valores de ROE acima de 10.0:1 ficam no topo."
+            )
+        return " ".join(parts)
 
     def _parse_limit(self) -> float:
         text = self.limit_choice.GetValue().strip().replace(",", ".")
@@ -136,9 +284,11 @@ class AntennaPanel(wx.Panel):
         except Exception as exc:
             self.frame.show_error(str(exc))
             return
+        self._analysis_result = result
         text = format_analysis(result, self.frame.settings.decimal_places)
         self.result_text.SetValue(text)
         self.result_text.SetInsertionPoint(0)
+        self.refresh_graph_visibility()
         self.frame.log(
             f"Análise concluída. Menor ROE {result.min_swr:.3f}:1 em "
             f"{result.min_frequency_hz / 1e6:.6f} MHz.",

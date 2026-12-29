@@ -123,10 +123,33 @@ def test_settings_round_trip(tmp_path):
         font_size=14,
         announce_level="curto",
         last_directory=str(tmp_path),
+        font_color="yellow",
+        auto_contrast=False,
+        show_analysis_graph=True,
     )
     save_settings(settings, path)
     loaded = load_settings(path)
     assert loaded == settings
+
+
+def test_settings_sanitize_display_fields(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps(
+            {
+                "font_color": "invalid",
+                "auto_contrast": "sim",
+                "show_analysis_graph": 1,
+                "font_size": 99,
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_settings(path)
+    assert loaded.font_color == "auto"
+    assert loaded.auto_contrast is True
+    assert loaded.show_analysis_graph is False
+    assert loaded.font_size == 36
 
 
 def test_missing_settings_returns_defaults(tmp_path):

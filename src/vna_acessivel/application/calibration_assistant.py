@@ -206,7 +206,7 @@ def describe(
     kind: CalibrationStepKind,
     cal_type: CalibrationAssistantType,
     config: SweepConfig,
-    slot: int,
+    slot: int | None,
     name: str,
 ) -> CalibrationAssistantStep:
     start = format_mhz_value(config.start_hz)
@@ -219,10 +219,12 @@ def describe(
                 "Confira a configuração antes de começar.\n"
                 f"Tipo: {cal_type.label}.\n"
                 f"Faixa: {start} MHz a {stop} MHz, com {config.points} pontos.\n"
-                f"Slot de destino: {slot}. Nome: {name}.\n"
+                f"Nome da calibração: {name}.\n"
                 "Atenção: ao continuar, o app vai aplicar esta faixa e apagar a "
                 "calibração atual do NanoVNA. Isso é necessário para começar uma "
                 "calibração nova.\n"
+                "Deixe o NanoVNA conectado e os padrões de calibração separados. "
+                "O slot de memória será escolhido somente na última etapa.\n"
                 "Pressione Aplicar faixa e redefinir quando estiver pronto."
             ),
             action_label="Aplicar faixa e redefinir",
@@ -232,9 +234,11 @@ def describe(
             kind=kind,
             title="Coletar OPEN",
             instruction=(
-                "Conecte o padrão OPEN na Porta 1.\n"
-                "O OPEN é o conector sem pino central.\n"
-                "Confira a conexão e pressione Coletar OPEN."
+                "Passo OPEN: use a Porta 1 do NanoVNA (a porta de reflexão).\n"
+                "Retire qualquer cabo ou carga da Porta 1.\n"
+                "Rosqueie o padrão OPEN na Porta 1 até firmar, sem forçar. "
+                "O OPEN é o conector sem o pino central.\n"
+                "Confira se o padrão está bem rosqueado e pressione Coletar OPEN."
             ),
             action_label="Coletar OPEN",
         )
@@ -243,8 +247,12 @@ def describe(
             kind=kind,
             title="Coletar SHORT",
             instruction=(
-                "Retire o OPEN e conecte o padrão SHORT na Porta 1.\n"
-                "O SHORT é o conector com o pino central ligado à malha.\n"
+                "Passo SHORT: continue na Porta 1 do NanoVNA.\n"
+                "Retire o padrão OPEN e rosqueie o padrão SHORT na Porta 1 até "
+                "firmar, sem forçar. O SHORT é o conector com o pino central "
+                "ligado à malha.\n"
+                "Não use cabo extra nem adaptador: conecte o padrão direto na "
+                "Porta 1, do mesmo jeito que o OPEN.\n"
                 "Confira a conexão e pressione Coletar SHORT."
             ),
             action_label="Coletar SHORT",
@@ -254,7 +262,11 @@ def describe(
             kind=kind,
             title="Coletar LOAD",
             instruction=(
-                "Retire o SHORT e conecte a carga LOAD de 50 Ω na Porta 1.\n"
+                "Passo LOAD: continue na Porta 1 do NanoVNA.\n"
+                "Retire o padrão SHORT e rosqueie a carga LOAD de 50 Ω na Porta 1 "
+                "até firmar, sem forçar.\n"
+                "Use a carga de 50 Ω que acompanha o kit de calibração. Ela deve "
+                "ficar conectada direto na Porta 1, sem cabo extra.\n"
                 "Confira a conexão e pressione Coletar LOAD."
             ),
             action_label="Coletar LOAD",
@@ -264,7 +276,11 @@ def describe(
             kind=kind,
             title="Coletar THRU",
             instruction=(
-                "Conecte um cabo coaxial entre a Porta 1 e a Porta 2.\n"
+                "Passo THRU: use as duas portas do NanoVNA.\n"
+                "Retire a carga LOAD da Porta 1.\n"
+                "Conecte um cabo coaxial curto entre a Porta 1 e a Porta 2. "
+                "Rosqueie as duas pontas até firmar, sem forçar.\n"
+                "Use o mesmo cabo que será usado nas medições, se possível.\n"
                 "Confira as duas conexões e pressione Coletar THRU."
             ),
             action_label="Coletar THRU",
@@ -274,9 +290,13 @@ def describe(
             kind=kind,
             title="Coletar ISOLN",
             instruction=(
-                "Conecte a carga LOAD de 50 Ω na Porta 2.\n"
-                "Deixe a Porta 1 aberta, sem conector.\n"
-                "Confira e pressione Coletar ISOLN."
+                "Passo ISOLN (isolamento entre as portas):\n"
+                "Na Porta 1: deixe a porta aberta, sem cabo e sem carga.\n"
+                "Na Porta 2: conecte a carga LOAD de 50 Ω até firmar, sem "
+                "forçar.\n"
+                "Mantenha os cabos e as mãos longe dos conectores durante a "
+                "coleta.\n"
+                "Confira as duas portas e pressione Coletar ISOLN."
             ),
             action_label="Coletar ISOLN",
         )
@@ -285,7 +305,14 @@ def describe(
             kind=kind,
             title="Finalizar calibração",
             instruction=(
-                "Confira se todos os padrões foram coletados.\n"
+                "Confira se todos os padrões foram coletados: OPEN, SHORT e LOAD "
+                "na Porta 1"
+                + (
+                    ", além de THRU e ISOLN entre as Portas 1 e 2"
+                    if cal_type == CalibrationAssistantType.FULL_2PORT
+                    else ""
+                )
+                + ".\n"
                 "Ao pressionar Finalizar calibração, o NanoVNA calcula os fatores "
                 "de correção e ativa a calibração."
             ),
@@ -297,12 +324,28 @@ def describe(
             kind=kind,
             title="Conferir com LOAD",
             instruction=(
-                "Coloque a carga LOAD de 50 Ω na Porta 1.\n"
-                "O app vai fazer uma varredura de conferência na faixa calibrada.\n"
+                "Passo de conferência: use a Porta 1 do NanoVNA.\n"
+                "Retire qualquer outro padrão e conecte a carga LOAD de 50 Ω na "
+                "Porta 1 até firmar, sem forçar.\n"
+                "O app vai fazer uma varredura de conferência na faixa calibrada. "
                 f"A ROE máxima deve ficar até {limit}.\n"
                 "Pressione Verificar calibração."
             ),
             action_label="Verificar calibração",
+        )
+    if slot is None:
+        return CalibrationAssistantStep(
+            kind=kind,
+            title="Salvar calibração no NanoVNA",
+            instruction=(
+                "A etapa de conferência foi concluída.\n"
+                f"A calibração será salva na memória do NanoVNA com o nome "
+                f"\"{name}\".\n"
+                "Escolha abaixo o slot de 0 a 4 onde ela será salva.\n"
+                "Ao salvar, ela substitui a calibração que estiver nesse slot.\n"
+                "Escolha o slot e pressione Salvar no NanoVNA."
+            ),
+            action_label="Salvar no NanoVNA",
         )
     return CalibrationAssistantStep(
         kind=kind,
@@ -324,7 +367,7 @@ class CalibrationWizard:
         self.controller = controller
         self.cal_type: CalibrationAssistantType | None = None
         self.config: SweepConfig | None = None
-        self.slot = 0
+        self.slot: int | None = None
         self.name = ""
         self.steps: tuple[CalibrationStepKind, ...] = ()
         self.step_index = 0
@@ -336,10 +379,12 @@ class CalibrationWizard:
         self,
         cal_type: CalibrationAssistantType,
         config: SweepConfig,
-        slot: int,
-        name: str,
+        slot: int | None = None,
+        name: str = "",
         cancel: threading.Event | None = None,
     ) -> None:
+        if slot is not None and not 0 <= slot <= 4:
+            raise ValueError("O slot de calibração deve estar entre 0 e 4.")
         self.cal_type = cal_type
         self.config = config
         self.slot = slot
@@ -349,6 +394,11 @@ class CalibrationWizard:
         self.finished = False
         self.started = True
         self.status_message = ""
+
+    def set_slot(self, slot: int) -> None:
+        if not 0 <= slot <= 4:
+            raise ValueError("O slot de calibração deve estar entre 0 e 4.")
+        self.slot = slot
 
     @property
     def current_step(self) -> CalibrationStepKind | None:
@@ -472,6 +522,10 @@ class CalibrationWizard:
 
     def save(self) -> str:
         assert self.cal_type is not None and self.config is not None
+        if self.slot is None:
+            raise DeviceError(
+                "Escolha o slot de memória de 0 a 4 antes de salvar a calibração."
+            )
         response = self.controller.save_calibration(self.slot)
         record = CalibrationSlotRecord(
             slot=self.slot,

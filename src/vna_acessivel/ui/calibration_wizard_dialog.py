@@ -13,7 +13,12 @@ from ..application.calibration_assistant import (
     format_mhz_value,
 )
 from ..domain.models import SweepConfig
-from .util import format_mhz, parse_mhz
+from .util import (
+    apply_display_to_window,
+    format_mhz,
+    parse_mhz,
+    wrap_text_for_control,
+)
 
 if TYPE_CHECKING:
     from .main_frame import MainFrame
@@ -35,6 +40,8 @@ class CalibrationAssistantDialog(wx.Dialog):
         self._busy = False
         self._closing = False
         self._build()
+        apply_display_to_window(self, frame.settings)
+        self._wrap_help()
         self.SetMinSize((700, 560))
         self.CentreOnParent()
         self.refresh_equipment()
@@ -60,23 +67,31 @@ class CalibrationAssistantDialog(wx.Dialog):
         config_box.Add(type_label, 0, wx.ALL, 6)
         self.radio_osl = wx.RadioButton(
             config_box_ctrl,
-            label="OSL (1 porta): preparar, OPEN, SHORT, LOAD, finalizar, conferir e salvar",
+            label="OSL (1 porta), sem S21",
             name="Tipo OSL de 1 porta",
             style=wx.RB_GROUP,
         )
         self.radio_osl.SetName("Tipo OSL de 1 porta")
         self.radio_two = wx.RadioButton(
             config_box_ctrl,
-            label=(
-                "OSL + THRU + ISOLN (2 portas): inclui S21, com preparar, "
-                "OPEN, SHORT, LOAD, THRU, ISOLN, finalizar, conferir e salvar"
-            ),
+            label="OSL + THRU + ISOLN (2 portas), com S21",
             name="Tipo OSL com THRU e ISOLN de 2 portas",
         )
         self.radio_two.SetName("Tipo OSL com THRU e ISOLN de 2 portas")
         self.radio_osl.SetValue(True)
         config_box.Add(self.radio_osl, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 6)
         config_box.Add(self.radio_two, 0, wx.EXPAND | wx.ALL, 6)
+        self._type_help_text = (
+            "OSL: preparar, OPEN, SHORT, LOAD, finalizar, conferir e salvar. "
+            "A opção de 2 portas inclui THRU e ISOLN, além de S21. O slot de "
+            "memória é escolhido só na última etapa."
+        )
+        self.type_help_text = wx.StaticText(
+            config_box_ctrl, label=self._type_help_text
+        )
+        config_box.Add(
+            self.type_help_text, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6
+        )
 
         grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=10)
         grid.AddGrowableCol(1, 1)
@@ -124,11 +139,6 @@ class CalibrationAssistantDialog(wx.Dialog):
             "Quantidade de pontos do assistente",
             points_value,
         )
-        self.field_slot = add_field(
-            "Slot de destino (0 a 4):",
-            "Slot de destino do assistente de calibração",
-            "0",
-        )
         self.field_name = add_field(
             "Nome da calibração (opcional):",
             "Nome da calibração do assistente",
@@ -175,6 +185,35 @@ class CalibrationAssistantDialog(wx.Dialog):
         )
         self.instruction_text.SetMinSize((-1, 170))
         active_box.Add(self.instruction_text, 1, wx.EXPAND | wx.ALL, 6)
+
+        self.save_slot_panel = wx.Panel(
+            active_box_ctrl, name="Escolha do slot de salvamento"
+        )
+        slot_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        slot_label = wx.StaticText(
+            self.save_slot_panel,
+            label="Slot no NanoVNA para salvar (0 a 4):",
+        )
+        self.save_slot_spin = wx.SpinCtrl(
+            self.save_slot_panel,
+            min=0,
+            max=4,
+            initial=0,
+            name="Slot de memória no NanoVNA para salvar a calibração",
+        )
+        self.save_slot_spin.SetName(
+            "Slot de memória no NanoVNA para salvar a calibração"
+        )
+        slot_sizer.Add(
+            slot_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8
+        )
+        slot_sizer.Add(self.save_slot_spin, 0, wx.ALIGN_CENTER_VERTICAL)
+        self.save_slot_panel.SetSizer(slot_sizer)
+        self.save_slot_panel.Show(False)
+        active_box.Add(
+            self.save_slot_panel, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 6
+        )
+
         status_label = wx.StaticText(active_box_ctrl, label="Status da etapa:")
         active_box.Add(status_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 6)
         self.status_text = wx.TextCtrl(
@@ -222,9 +261,20 @@ class CalibrationAssistantDialog(wx.Dialog):
 
         self.start_button.Bind(wx.EVT_BUTTON, self._on_start)
         self.advance_button.Bind(wx.EVT_BUTTON, self._on_advance)
+        self.save_slot_spin.Bind(wx.EVT_SPINCTRL, self._on_slot_changed)
         self.cancel_button.Bind(wx.EVT_BUTTON, self._on_cancel)
         self.close_button.Bind(wx.EVT_BUTTON, self._on_cancel)
         self.Bind(wx.EVT_CLOSE, self._on_close_event)
+
+    def _wrap_help(self) -> None:
+        if not hasattr(self, "type_help_text"):
+            return
+        width = max(240, self.GetClientSize().width - 100)
+        self.type_help_text.SetLabel(
+            wrap_text_for_control(
+                self.type_help_text, self._type_help_text, width
+            )
+        )
 
     def refresh_equipment(self) -> None:
         controller = self.frame.controller
@@ -250,7 +300,6 @@ class CalibrationAssistantDialog(wx.Dialog):
             self.field_start,
             self.field_stop,
             self.field_points,
-            self.field_slot,
             self.field_name,
             self.start_button,
         ]
@@ -268,9 +317,16 @@ class CalibrationAssistantDialog(wx.Dialog):
                 control.Enable(False)
             if self.wizard.finished:
                 self.advance_button.Enable(not self._busy and not self._closing)
+                self.save_slot_spin.Enable(False)
             else:
                 self.advance_button.Enable(
                     connected and not self._busy and not self._closing
+                )
+                self.save_slot_spin.Enable(
+                    connected
+                    and not self._busy
+                    and not self._closing
+                    and self.wizard.current_step == CalibrationStepKind.SAVE
                 )
             self.cancel_button.Enable(not self._busy and not self._closing)
         self.close_button.Enable(not self._busy and not self._closing)
@@ -286,6 +342,7 @@ class CalibrationAssistantDialog(wx.Dialog):
         if not self.wizard.started:
             self.setup_panel.Show(True)
             self.active_panel.Show(False)
+            self.save_slot_panel.Show(False)
             self.update_controls()
             self.Layout()
             return
@@ -297,6 +354,7 @@ class CalibrationAssistantDialog(wx.Dialog):
         if cal_type is None or config is None:
             return
         if self.wizard.finished:
+            self.save_slot_panel.Show(False)
             self.progress_text.SetLabel("Concluído")
             self.title_text.SetLabel("Calibração concluída")
             suffix = (
@@ -310,8 +368,7 @@ class CalibrationAssistantDialog(wx.Dialog):
                 f"{format_mhz_value(config.stop_hz)} MHz, com {config.points} "
                 f"pontos, foi salva no slot {self.wizard.slot} com o nome "
                 f"\"{self.wizard.name}\".{suffix}\n"
-                "Use Salvar ou Recuperar calibração na tela Calibração para "
-                "usar este slot."
+                "Use Recuperar calibração na aba Medição para usar este slot."
             )
             self.status_text.SetValue("")
             self.advance_button.SetLabel("Voltar à calibração")
@@ -328,6 +385,10 @@ class CalibrationAssistantDialog(wx.Dialog):
         kind = self.wizard.current_step
         if kind is None:
             return
+        is_save = kind == CalibrationStepKind.SAVE
+        self.save_slot_panel.Show(is_save)
+        if is_save and self.wizard.slot is None:
+            self.save_slot_spin.SetValue(0)
         description = self.wizard.describe_current()
         self.progress_text.SetLabel(
             f"Etapa {self.wizard.step_index + 1} de {len(self.wizard.steps)}"
@@ -370,24 +431,24 @@ class CalibrationAssistantDialog(wx.Dialog):
             except ValueError as exc:
                 raise ValueError("Quantidade de pontos inválida.") from exc
             config = SweepConfig(start_hz, stop_hz, points)
-            try:
-                slot = int(self.field_slot.GetValue().strip())
-            except ValueError as exc:
-                raise ValueError(
-                    "Informe um slot de memória válido (0 a 4)."
-                ) from exc
-            if not 0 <= slot <= 4:
-                raise ValueError(
-                    "Informe um slot de memória válido (0 a 4)."
-                )
             controller.validate_sweep_config(start_hz, stop_hz, points)
             raw_name = self.field_name.GetValue().strip()
             name = raw_name or default_name(cal_type, config)
         except Exception as exc:
             self.frame.show_error(str(exc))
             return
-        self.wizard.start(cal_type, config, slot, name)
+        self.wizard.start(cal_type, config, None, name)
         self.refresh_screen(True)
+
+    def _on_slot_changed(self, event: wx.CommandEvent) -> None:
+        if self._busy or self.wizard.finished:
+            return
+        if self.wizard.current_step == CalibrationStepKind.SAVE:
+            try:
+                self.wizard.set_slot(int(self.save_slot_spin.GetValue()))
+            except ValueError:
+                return
+            self.refresh_screen(False)
 
     def _confirm(self, title: str, message: str) -> bool:
         dialog = wx.Dialog(
@@ -488,6 +549,12 @@ class CalibrationAssistantDialog(wx.Dialog):
             if not self._confirm("Aplicar faixa e redefinir", message):
                 return
         elif kind == CalibrationStepKind.SAVE:
+            try:
+                self.wizard.set_slot(int(self.save_slot_spin.GetValue()))
+            except ValueError as exc:
+                self.frame.show_error(str(exc))
+                return
+            self.refresh_screen(False)
             message = (
                 f"Salvar a calibração no slot {self.wizard.slot} com o nome "
                 f"\"{self.wizard.name}\"?\n"

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..domain.models import (
+    FONT_COLOR_KEYS,
     SCHEMA_VERSION,
     AppSettings,
     CalibrationSlotRecord,
@@ -187,16 +188,28 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         z0 = float(data.get("z0", 50.0))
         if not math.isfinite(z0) or z0 <= 0:
             z0 = 50.0
-        font_size = max(8, min(24, int(data.get("font_size", 10))))
+        font_size = max(8, min(36, int(data.get("font_size", 10))))
         announce_level = str(data.get("announce_level", "normal"))
         if announce_level not in ("normal", "curto", "nenhum"):
             announce_level = "normal"
+        font_color = str(data.get("font_color", "auto"))
+        if font_color not in FONT_COLOR_KEYS:
+            font_color = "auto"
+        auto_contrast = data.get("auto_contrast", True)
+        if not isinstance(auto_contrast, bool):
+            auto_contrast = True
+        show_graph = data.get("show_analysis_graph", False)
+        if not isinstance(show_graph, bool):
+            show_graph = False
         return AppSettings(
             decimal_places=decimal_places,
             z0=z0,
             font_size=font_size,
             announce_level=announce_level,
             last_directory=str(data.get("last_directory", "")),
+            font_color=font_color,
+            auto_contrast=auto_contrast,
+            show_analysis_graph=show_graph,
         )
     except (OSError, ValueError, TypeError, AttributeError):
         return AppSettings()
@@ -302,6 +315,9 @@ def save_settings(settings: AppSettings, path: str | Path | None = None) -> None
                 "font_size": settings.font_size,
                 "announce_level": settings.announce_level,
                 "last_directory": settings.last_directory,
+                "font_color": settings.font_color,
+                "auto_contrast": settings.auto_contrast,
+                "show_analysis_graph": settings.show_analysis_graph,
             },
             indent=2,
             ensure_ascii=False,

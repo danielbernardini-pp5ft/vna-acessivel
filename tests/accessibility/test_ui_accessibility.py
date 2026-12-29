@@ -166,14 +166,58 @@ def test_settings_apply_updates_display(frame, tmp_path, monkeypatch):
         SweepConfig(76_000_000, 108_000_000, 21)
     )
     frame.set_measurement(measurement)
-    frame.apply_settings(decimals=2, z0=75.0, font_size=12, announce_level="curto")
+    frame.apply_settings(
+        decimals=2,
+        z0=75.0,
+        font_size=12,
+        announce_level="curto",
+        font_color="yellow",
+        auto_contrast=True,
+        show_analysis_graph=True,
+    )
     assert frame.settings.decimal_places == 2
     assert frame.measurement.z0 == 75.0
+    assert frame.settings.font_color == "yellow"
+    assert frame.settings.auto_contrast is True
+    assert frame.settings.show_analysis_graph is True
+    assert frame.antenna_panel.graph_section.IsShown()
+    frame.antenna_panel._on_analyze(None)
+    description = frame.antenna_panel.graph_description.GetLabel()
+    assert "Gráfico de ROE por frequência" in description
+    assert "Menor ROE" in description
+    frame.apply_settings(
+        decimals=2,
+        z0=75.0,
+        font_size=12,
+        announce_level="curto",
+        font_color="auto",
+        auto_contrast=True,
+        show_analysis_graph=False,
+    )
+    assert not frame.antenna_panel.graph_section.IsShown()
+
+
+def test_display_colors_apply_auto_contrast():
+    from vna_acessivel.ui.util import resolve_display_colors
+
+    foreground, background = resolve_display_colors("yellow", True)
+    assert foreground is not None and foreground.Red() == 255
+    assert background is not None and background.Red() == 0
+    foreground, background = resolve_display_colors("black", True)
+    assert foreground is not None and foreground.Red() == 0
+    assert background is not None and background.Red() == 255
+    foreground, background = resolve_display_colors("cyan", False)
+    assert foreground is not None
+    assert background is None
+    foreground, background = resolve_display_colors("auto", True)
+    assert foreground is None and background is None
 
 
 def test_actions_disabled_before_connection(frame):
     assert not frame.measurement_panel.start_button.IsEnabled()
-    assert not frame.calibration_panel.button_reset.IsEnabled()
+    assert not frame.measurement_panel.assistant_button.IsEnabled()
+    assert not frame.measurement_panel.recall_button.IsEnabled()
+    assert not frame.calibration_panel.button_assistant.IsEnabled()
 
 
 def test_measurement_form_rejects_invalid_ranges(frame):
@@ -188,20 +232,21 @@ def test_measurement_form_rejects_invalid_ranges(frame):
         panel.build_config()
 
 
-def test_fm_channel_and_profile_fill_measurement_fields(frame):
+def test_measurement_panel_is_simplified_and_highlights_calibration(frame):
     panel = frame.measurement_panel
-    panel.channel_spin.SetValue(198)
-    panel._on_use_channel(None)
-    config = panel.build_config()
-    assert config.start_hz == 87_400_000
-    assert config.stop_hz == 87_600_000
-    assert config.center_hz == 87_500_000
-    assert "RadCom" in panel.channel_info.GetLabel()
-    panel.profile_choice.SetSelection(4)
-    panel._on_profile(None)
+    assert not hasattr(panel, "profile_choice")
+    assert not hasattr(panel, "channel_spin")
+    assert not hasattr(panel, "center_field")
+    assert not hasattr(panel, "span_field")
+    assert panel.assistant_button.GetLabel() == "Assistente de calibração"
+    assert panel.recall_button.GetLabel() == "Recuperar calibração"
     config = panel.build_config()
     assert config.start_hz == 76_000_000
     assert config.stop_hz == 108_000_000
+    frame.controller.connect_simulated()
+    panel.set_connected(True)
+    assert panel.assistant_button.IsEnabled()
+    assert panel.recall_button.IsEnabled()
 
 
 def test_s21_panel_controls_have_accessible_names(frame):
@@ -403,7 +448,6 @@ def test_calibration_assistant_dialog_controls_and_setup(frame):
             dialog.field_start,
             dialog.field_stop,
             dialog.field_points,
-            dialog.field_slot,
             dialog.field_name,
             dialog.start_button,
             dialog.progress_text,
@@ -423,12 +467,83 @@ def test_calibration_assistant_dialog_controls_and_setup(frame):
         assert dialog.wizard.cal_type == CalibrationAssistantType.FULL_2PORT
         assert len(dialog.wizard.steps) == 9
         assert "OSL+THRU+ISOLN" in dialog.wizard.name
+        assert dialog.wizard.slot is None
+        assert not hasattr(dialog, "field_slot")
+        assert not dialog.save_slot_panel.IsShown()
         assert dialog.title_text.GetLabel() == "Preparar faixa e redefinir"
         assert "apagar a calibração atual" in dialog.instruction_text.GetValue()
+        assert "Slot de destino" not in dialog.instruction_text.GetValue()
         assert (
             dialog.advance_button.GetLabel() == "Aplicar faixa e redefinir"
         )
         assert not dialog.start_button.IsEnabled()
+    finally:
+        dialog._closing = True
+        dialog.Destroy()
+        wx.Yield()
+
+
+def test_calibration_assistant_asks_slot_only_at_final_step(frame):
+    from vna_acessivel.application.calibration_assistant import (
+        CalibrationStepKind,
+    )
+    from vna_acessivel.ui.calibration_wizard_dialog import (
+        CalibrationAssistantDialog,
+    )
+
+    frame.controller.connect_simulated()
+    dialog = CalibrationAssistantDialog(frame, frame)
+    try:
+        dialog.field_points.SetValue("101")
+        dialog._on_start(None)
+        wizard = dialog.wizard
+        assert wizard.started and wizard.slot is None
+        assert not dialog.save_slot_panel.IsShown()
+        wizard.step_index = len(wizard.steps) - 1
+        dialog.refresh_screen(False)
+        assert wizard.current_step == CalibrationStepKind.SAVE
+        assert dialog.save_slot_panel.IsShown()
+        instruction = dialog.instruction_text.GetValue()
+        assert "Escolha abaixo o slot de 0 a 4" in instruction
+        dialog.save_slot_spin.SetValue(3)
+        dialog._on_slot_changed(None)
+        assert wizard.slot == 3
+        assert "slot 3" in dialog.instruction_text.GetValue()
+        assert dialog.advance_button.GetLabel() == "Salvar no slot 3"
+    finally:
+        dialog._closing = True
+        dialog.Destroy()
+        wx.Yield()
+
+
+def test_calibration_recall_dialog_recalls_selected_slot(frame):
+    from vna_acessivel.ui.calibration_recall_dialog import CalibrationRecallDialog
+
+    frame.controller.connect_simulated()
+    dialog = CalibrationRecallDialog(frame, frame)
+    try:
+        assert dialog.GetTitle() == "Recuperar calibração"
+        assert dialog.GetWindowStyle() & wx.RESIZE_BORDER
+        controls = [
+            dialog.slot_spin,
+            dialog.record_text,
+            dialog.status_text,
+            dialog.recall_button,
+            dialog.close_button,
+        ]
+        assert all(control.GetName().strip() for control in controls)
+        dialog.slot_spin.SetValue(2)
+        dialog.update_record_text()
+        assert "slot 2" in dialog.record_text.GetValue()
+        dialog._confirm = lambda title, message: True
+        dialog._on_recall(None)
+        assert _wait(
+            lambda: not dialog._busy
+            and "Calibração recuperada do slot 2"
+            in dialog.status_text.GetValue()
+        )
+        assert "recall 2" in frame.controller.transport.calls
+        assert "slot 2" in frame.calibration_panel.result_text.GetValue()
     finally:
         dialog._closing = True
         dialog.Destroy()

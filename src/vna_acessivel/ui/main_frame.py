@@ -15,7 +15,13 @@ from ..devices.base import OperationCancelled
 from ..devices.serial_ports import normalize_serial_port, serial_port_error
 from ..domain.calculations import min_swr_point
 from ..domain.formatting import format_marker, format_swr
-from ..domain.models import Marker, Measurement, SweepConfig, SweepPoint
+from ..domain.models import (
+    FONT_COLOR_KEYS,
+    Marker,
+    Measurement,
+    SweepConfig,
+    SweepPoint,
+)
 from .panels.antenna_panel import AntennaPanel
 from .panels.calibration_panel import CalibrationPanel
 from .panels.equipment_panel import EquipmentPanel
@@ -26,6 +32,7 @@ from .panels.results_panel import ResultsPanel
 from .panels.s21_panel import S21Panel
 from .panels.settings_panel import SettingsPanel
 from .panels.tools_panel import ToolsPanel
+from .util import resolve_display_colors
 
 PAGE_EQUIPMENT = 0
 PAGE_MEASUREMENT = 1
@@ -638,15 +645,31 @@ class MainFrame(wx.Frame):
         self.calibration_panel.set_result(text)
 
     def apply_settings(
-        self, decimals: int, z0: float, font_size: int, announce_level: str
+        self,
+        decimals: int,
+        z0: float,
+        font_size: int,
+        announce_level: str,
+        font_color: str = "auto",
+        auto_contrast: bool = True,
+        show_analysis_graph: bool = False,
     ) -> None:
         if not math.isfinite(z0) or z0 <= 0:
             self.show_error("Z0 inválido. Use um número positivo, por exemplo 50.")
             return
         self.settings.decimal_places = max(0, min(9, int(decimals)))
         self.settings.z0 = float(z0)
-        self.settings.font_size = max(8, min(24, int(font_size)))
-        self.settings.announce_level = announce_level
+        self.settings.font_size = max(8, min(36, int(font_size)))
+        self.settings.announce_level = (
+            announce_level
+            if announce_level in ("normal", "curto", "nenhum")
+            else "normal"
+        )
+        self.settings.font_color = (
+            font_color if font_color in FONT_COLOR_KEYS else "auto"
+        )
+        self.settings.auto_contrast = bool(auto_contrast)
+        self.settings.show_analysis_graph = bool(show_analysis_graph)
         try:
             self.controller.save_settings()
         except Exception as exc:
@@ -656,10 +679,13 @@ class MainFrame(wx.Frame):
             self.results_panel.populate(self.measurement)
             self.markers_panel.update_markers()
         self.apply_font()
+        self.antenna_panel.refresh_graph_visibility()
         self.log(
             f"Configurações aplicadas: {self.settings.decimal_places} casas "
             f"decimais, Z0 {self.settings.z0:g} Ω, fonte "
-            f"{self.settings.font_size}.",
+            f"{self.settings.font_size}, cor {self.settings.font_color}, "
+            f"auto-contraste {'ligado' if self.settings.auto_contrast else 'desligado'}, "
+            f"gráfico {'ligado' if self.settings.show_analysis_graph else 'desligado'}.",
             "info",
         )
 
@@ -670,15 +696,44 @@ class MainFrame(wx.Frame):
             wx.FONTSTYLE_NORMAL,
             wx.FONTWEIGHT_NORMAL,
         )
+        fg, bg = resolve_display_colors(
+            self.settings.font_color, self.settings.auto_contrast
+        )
         self.SetFont(font)
-        for child in self.GetChildren():
-            self._apply_font_recursive(child, font)
+        self._apply_font_recursive(self, font, fg, bg)
         self.Layout()
+        for panel in (
+            self.measurement_panel,
+            self.calibration_panel,
+            self.settings_panel,
+            self.antenna_panel,
+        ):
+            rewrap = getattr(panel, "rewrap_text", None)
+            if callable(rewrap):
+                rewrap()
 
-    def _apply_font_recursive(self, window: wx.Window, font: wx.Font) -> None:
+    def _apply_font_recursive(
+        self,
+        window: wx.Window,
+        font: wx.Font,
+        foreground: wx.Colour | None = None,
+        background: wx.Colour | None = None,
+    ) -> None:
         window.SetFont(font)
+        if foreground is None:
+            window.SetForegroundColour(
+                wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOWTEXT)
+            )
+        else:
+            window.SetForegroundColour(foreground)
+        if background is None:
+            window.SetBackgroundColour(
+                wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW)
+            )
+        else:
+            window.SetBackgroundColour(background)
         for child in window.GetChildren():
-            self._apply_font_recursive(child, font)
+            self._apply_font_recursive(child, font, foreground, background)
 
     def _remember_directory(self, path: str) -> None:
         import os
@@ -904,6 +959,45 @@ class MainFrame(wx.Frame):
         finally:
             dialog.Destroy()
 
+    def open_calibration_assistant(self) -> None:
+        if not self.controller.is_connected:
+            self.show_error(
+                "Conecte o equipamento antes de abrir o assistente de calibração."
+            )
+            return
+        if self.cancel_event is not None:
+            self.show_error(
+                "Aguarde a varredura terminar antes de calibrar."
+            )
+            return
+        from .calibration_wizard_dialog import CalibrationAssistantDialog
+
+        dialog = CalibrationAssistantDialog(self, self)
+        try:
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+        self.calibration_panel.refresh_records()
+
+    def open_calibration_recall_dialog(self) -> None:
+        if not self.controller.is_connected:
+            self.show_error(
+                "Conecte o equipamento antes de recuperar a calibração."
+            )
+            return
+        if self.cancel_event is not None:
+            self.show_error(
+                "Aguarde a varredura terminar antes de recuperar a calibração."
+            )
+            return
+        from .calibration_recall_dialog import CalibrationRecallDialog
+
+        dialog = CalibrationRecallDialog(self, self)
+        try:
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+
     def _on_help(self, event: wx.CommandEvent) -> None:
         text = (
             "Ajuda rápida do VNA Acessível\n\n"
@@ -912,23 +1006,30 @@ class MainFrame(wx.Frame):
             "nome dela (por exemplo, COM5) e conecte. Se a porta aparecer travada "
             "ou errada, digite o nome correto no campo Porta serial. "
             "Para testar sem hardware, marque Usar simulador.\n"
-            "2. Na aba Medição, escolha um perfil ou informe início, fim e pontos; "
+            "2. Na aba Medição, o Assistente de calibração e Recuperar "
+            "calibração ficam em destaque. Informe início, fim e pontos e "
             "pressione F5 para varrer.\n"
             "3. Na aba Resultados, percorra os pontos com as setas. O ponto "
             "selecionado é descrito no campo de detalhes.\n"
             "4. Crie marcadores com Ctrl+M ou pela frequência.\n"
             "5. Use a aba Antenas para analisar menor ROE, frequência-alvo, "
             "largura de banda automática, fator Q estimado, frequência com X = 0, "
-            "pico e largura de banda de S21. S21, atraso de grupo e largura de "
+            "pico e largura de banda de S21. Em Configurações > Exibição, "
+            "ligue Mostrar gráfico da análise para ver o gráfico simples de "
+            "ROE × frequência na aba Antenas. S21, atraso de grupo e largura de "
             "banda de S21 só são válidos com calibração de 2 portas na faixa medida.\n"
             "6. Para medir transmissão entre as portas 1 e 2, use a aba S21. "
             "O atraso de grupo aparece nos pontos e marcadores quando há S21.\n"
-            "7. Para calibrar passo a passo, use a aba Calibração e o botão "
-            "Abrir assistente de calibração. Escolha OSL de 1 porta ou "
-            "OSL + THRU + ISOLN de 2 portas. O assistente usa Porta 1 e Porta 2, "
-            "confere o estado da calibração após cada etapa e exige ROE máxima "
-            "de até 1,50:1 na carga de 50 Ω na Porta 1 para aprovar a conferência "
-            "em hardware real. No simulador, a conferência física não é feita.\n"
+            "7. Para calibrar, use o Assistente de calibração em destaque na aba "
+            "Medição ou na aba Calibração. Toda a calibração é feita dentro do "
+            "assistente, que informa qual conector usar na Porta 1 e na Porta 2. "
+            "Escolha OSL de 1 porta ou OSL + THRU + ISOLN de 2 portas. O slot "
+            "de memória (0 a 4) é pedido somente na última etapa, ao salvar. "
+            "O assistente confere o estado após cada etapa e exige ROE máxima de "
+            "até 1,50:1 na carga de 50 Ω na Porta 1 para aprovar a conferência em "
+            "hardware real. No simulador, a conferência física não é feita. "
+            "Para usar uma calibração salva, use Recuperar calibração na aba "
+            "Medição.\n"
             "8. Na aba Equipamento, o botão Ler bateria consulta vbat e mostra a "
             "tensão e a estimativa de carga Li-ion, ou não disponível.\n"
             "9. Em Ferramentas > Abrir cartão SD do NanoVNA, liste, baixe e exclua "
@@ -949,10 +1050,14 @@ class MainFrame(wx.Frame):
             "Segurança: o NanoVNA não é instrumento de alta potência. Não conecte "
             "a saída de um transmissor diretamente ao equipamento. Desconecte "
             "cabos e antenas quando não estiver medindo.\n\n"
-            "Calibração: os botões manuais OPEN, SHORT, LOAD, ISOLN, THRU e DONE "
-            "continuam na aba Calibração, junto com o assistente guiado e o "
-            "registro local dos slots 0 a 4. Validação das funções novas com "
-            "hardware real do NanoVNA-H4 ainda é necessária.\n\n"
+            "Calibração: toda a coleta, finalização e salvamento é feita no "
+            "assistente guiado; o slot de memória é escolhido no final. A "
+            "recuperação de um slot salvo fica na aba Medição. Os registros "
+            "locais dos slots 0 a 4 aparecem na aba Calibração. Validação das "
+            "funções novas com hardware real do NanoVNA-H4 ainda é necessária.\n\n"
+            "Exibição: em Configurações > Exibição para baixa visão ajuste o "
+            "tamanho da fonte, a cor da fonte, o auto-contraste e ligue ou "
+            "desligue o gráfico simples da análise.\n\n"
             "Compatibilidade: os modelos com console de texto, como NanoVNA-H, "
             "H4 e F, são compatíveis; o NanoVNA-H4 com firmware 1.2.44 foi "
             "validado em hardware real. Modelos com protocolo binário, como "

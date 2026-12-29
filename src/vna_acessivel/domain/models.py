@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 SCHEMA_VERSION = 1
+FONT_COLOR_KEYS = ("auto", "black", "white", "yellow", "cyan")
 
 
 @dataclass(frozen=True)
@@ -141,3 +142,6 @@ class AppSettings:
     font_size: int = 10
     announce_level: str = "normal"
     last_directory: str = ""
+    font_color: str = "auto"
+    auto_contrast: bool = True
+    show_analysis_graph: bool = False

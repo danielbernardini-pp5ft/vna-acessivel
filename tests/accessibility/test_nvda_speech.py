@@ -218,60 +218,31 @@ def test_help_dialog_contents_spoken(nvda_speech):
 
 
 @pytest.mark.parametrize(
-    "button_label, dialog_title, expected_text",
+    "button_label, dialog_title, expected_text, expected_control",
     [
         (
-            "Coletar padrão OPEN",
-            "Calibração - OPEN",
-            "Conecte o padrão OPEN na Porta 1.",
-        ),
-        (
-            "Coletar padrão SHORT",
-            "Calibração - SHORT",
-            "Conecte o padrão SHORT na Porta 1.",
-        ),
-        (
-            "Coletar padrão LOAD",
-            "Calibração - LOAD",
-            "Conecte a carga LOAD de 50 ohms na Porta 1.",
-        ),
-        (
-            "Coletar padrão THRU",
-            "Calibração - THRU",
-            "Conecte um cabo coaxial entre a Porta 1 e a Porta 2.",
-        ),
-        (
-            "Coletar padrão ISOLN",
-            "Calibração - ISOLN",
-            "Conecte a carga LOAD de 50 ohms na Porta 2.",
-        ),
-        (
-            "Redefinir calibração",
-            "Calibração - Redefinir",
-            "apagará qualquer calibração existente",
-        ),
-        (
-            "Finalizar calibração (DONE)",
-            "Calibração - Finalizar",
-            "Pressione Confirmar para finalizar a calibração (DONE).",
-        ),
-        (
-            "Salvar calibração",
-            "Calibração - Salvar",
-            "Isto salvará a calibração atual na memória 0 do equipamento.",
+            "Assistente de calibração",
+            "Assistente de calibração",
+            "Tipo de calibração",
+            "Iniciar assistente de calibração",
         ),
         (
             "Recuperar calibração",
-            "Calibração - Recuperar",
-            "Isto recuperará a calibração salva na memória 0 do equipamento.",
+            "Recuperar calibração",
+            "Escolha o slot de 0 a 4",
+            "Recuperar do NanoVNA",
         ),
     ],
 )
-def test_calibration_dialog_spoken_by_nvda(
-    nvda_speech, button_label, dialog_title, expected_text
+def test_measurement_calibration_dialogs_spoken_by_nvda(
+    nvda_speech,
+    button_label,
+    dialog_title,
+    expected_text,
+    expected_control,
 ):
     window, _startup = nvda_speech
-    tab = window.child_window(title="Calibração", control_type="TabItem")
+    tab = window.child_window(title="Medição", control_type="TabItem")
     tab.select()
     time.sleep(0.8)
     button = window.child_window(title=button_label, control_type="Button")
@@ -293,7 +264,6 @@ def test_calibration_dialog_spoken_by_nvda(
         spoken = _wait_speech(before, expected_text, timeout=4.0)
         assert dialog_title in spoken, f"título do diálogo não falado: {spoken[:600]}"
         assert expected_text in spoken, f"instrução não falada: {spoken[:600]}"
-        assert "Confirmar" in spoken, f"botão Confirmar não falado: {spoken[:600]}"
 
         hwnd = _window_handle(dialog_title)
         dialog = Desktop(backend="uia").window(handle=hwnd)
@@ -301,8 +271,10 @@ def test_calibration_dialog_spoken_by_nvda(
             (c.window_text() or "").strip()
             for c in dialog.descendants()
         ]
-        assert "Confirmar" in names, f"botão Confirmar ausente: {names}"
-        assert "Cancelar" in names, f"botão Cancelar ausente: {names}"
+        assert expected_control in names, f"controle esperado ausente: {names}"
+        assert "Fechar" in names or "Cancelar assistente" in names, (
+            f"botão de fechar ausente: {names}"
+        )
     finally:
         keyboard.send_keys("{ESC}")
         deadline = time.time() + 4.0

@@ -220,6 +220,72 @@ def test_default_name_and_mhz_formatting():
     assert format_mhz_value(100_000_000) == "100"
 
 
+def test_describe_prepare_hides_slot_and_save_prompts_for_slot():
+    config = SweepConfig(76_000_000, 108_000_000, 401)
+    prepare = describe(
+        CalibrationStepKind.PREPARE,
+        CalibrationAssistantType.OSL,
+        config,
+        None,
+        "Teste",
+    )
+    assert "Slot de destino" not in prepare.instruction
+    assert "somente na última etapa" in prepare.instruction
+    save = describe(
+        CalibrationStepKind.SAVE,
+        CalibrationAssistantType.OSL,
+        config,
+        None,
+        "Teste",
+    )
+    assert "Escolha abaixo o slot de 0 a 4" in save.instruction
+    assert save.action_label == "Salvar no NanoVNA"
+    save_with_slot = describe(
+        CalibrationStepKind.SAVE,
+        CalibrationAssistantType.OSL,
+        config,
+        2,
+        "Teste",
+    )
+    assert "slot 2" in save_with_slot.instruction
+    assert save_with_slot.action_label == "Salvar no slot 2"
+
+
+def test_wizard_slot_is_requested_only_before_save(monkeypatch, tmp_path):
+    controller = connected_controller(monkeypatch, tmp_path)
+    wizard = CalibrationWizard(controller)
+    config = SweepConfig(3_000_000, 30_000_000, 21)
+    with pytest.raises(ValueError):
+        wizard.start(CalibrationAssistantType.OSL, config, slot=5, name="Inválido")
+    wizard.start(CalibrationAssistantType.OSL, config, name="Sem slot")
+    assert wizard.slot is None
+    wizard.complete_step(wizard.prepare())
+    for step in (
+        CalibrationStepKind.OPEN,
+        CalibrationStepKind.SHORT,
+        CalibrationStepKind.LOAD,
+    ):
+        wizard.complete_step(wizard.collect(step))
+    wizard.complete_step(wizard.done())
+    wizard.complete_step(wizard.verify())
+    assert wizard.current_step == CalibrationStepKind.SAVE
+    description = wizard.describe_current()
+    assert "Escolha abaixo o slot de 0 a 4" in description.instruction
+    with pytest.raises(DeviceError) as info:
+        wizard.save()
+    assert "slot de memória" in str(info.value)
+    assert load_calibration_slots() == []
+    with pytest.raises(ValueError):
+        wizard.set_slot(6)
+    wizard.set_slot(4)
+    message = wizard.save()
+    assert "slot 4" in message
+    records = load_calibration_slots()
+    assert len(records) == 1
+    assert records[0].slot == 4
+    assert records[0].name == "Sem slot"
+
+
 def connected_controller(monkeypatch, tmp_path, port="SIMULADOR", **transport_kwargs):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     transport = FakeTransport(**transport_kwargs)
