@@ -42,7 +42,7 @@ Clones com console de texto podem funcionar se responderem aos mesmos comandos; 
 
 ### Instalador pronto
 
-O instalador fica em `dist\VNA-Acessivel-Setup-0.3.3.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
+O instalador fica em `dist\VNA-Acessivel-Setup-0.3.4.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
 
 Também é possível baixar o instalador na página de Releases do GitHub:
 https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
@@ -50,7 +50,7 @@ https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
 Para instalar sem interação pela linha de comando:
 
 ```powershell
-& ".\dist\VNA-Acessivel-Setup-0.3.3.exe" /S
+& ".\dist\VNA-Acessivel-Setup-0.3.4.exe" /S
 ```
 
 ### Executável portátil
@@ -101,7 +101,7 @@ Depois de gerar o executável portátil e com o NSIS instalado:
 makensis installer\vna_acessivel.nsi
 ```
 
-O resultado é `dist\VNA-Acessivel-Setup-0.3.3.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
+O resultado é `dist\VNA-Acessivel-Setup-0.3.4.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
 
 ## Conexão USB serial
 
@@ -125,10 +125,11 @@ O programa verifica atualizações no GitHub Releases do repositório `danielber
 - Quando há uma versão mais nova, um diálogo acessível informa a versão e pergunta se você quer baixar e instalar, com os botões **Instalar agora** e **Depois**.
 - O instalador é baixado para `%LOCALAPPDATA%\VNAAcessivel\updates`, com conferência de tamanho e de soma SHA-256 quando o GitHub informa o resumo (`digest`).
 - Ao instalar, o programa fecha, executa o instalador em modo silencioso (`/S`), instala na pasta do usuário e abre de novo a versão nova.
+- No fim da atualização, o script temporário é apagado sem gerar o erro de `cmd` “Não é possível encontrar o arquivo em lotes”.
 - Você também pode verificar manualmente pelo menu **Ferramentas > Verificar atualizações...** ou pelo botão **Verificar atualizações** na aba **Ferramentas**.
 - Sem internet ou se a consulta falhar, o programa continua funcionando normalmente e registra o aviso no log.
 - Ao executar pelo código-fonte, a verificação automática não é feita; a verificação manual baixa o instalador, mas não fecha o programa.
-- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.3.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
+- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.4.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
 
 ## Bateria do NanoVNA
 

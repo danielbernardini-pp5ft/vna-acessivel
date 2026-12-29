@@ -224,7 +224,7 @@ def create_update_script(
     if restart_executable is not None:
         restart = Path(restart_executable).resolve()
         lines.append(f'if exist "{restart}" start "" "{restart}"')
-    lines.append('del "%~f0"')
+    lines.append('(goto) 2>nul & del "%~f0"')
     try:
         script.write_text("\r\n".join(lines) + "\r\n", encoding="ascii", errors="replace")
     except OSError as exc:

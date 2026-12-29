@@ -198,6 +198,8 @@ def test_update_script_and_launch(tmp_path, monkeypatch):
     assert f'if exist "{restart.resolve()}" start "" "{restart.resolve()}"' in content
     assert "ping -n 3 127.0.0.1 >nul" in content
     assert "ping -n 4 127.0.0.1 >nul" in content
+    assert content.rstrip().endswith('(goto) 2>nul & del "%~f0"')
+    assert '\r\ndel "%~f0"' not in content
 
     calls = {}
 
