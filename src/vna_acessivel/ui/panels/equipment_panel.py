@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import wx
 
+from ...devices.serial_ports import normalize_serial_port, serial_port_error
 from ...domain.formatting import format_battery_reading
 from ...domain.models import BatteryStatus, DeviceCapabilities, DeviceInfo
 
@@ -17,6 +18,10 @@ class EquipmentPanel(wx.Panel):
         super().__init__(parent)
         self.frame = frame
         self._port_devices: list[str] = []
+        self._port_labels: list[str] = []
+        self._port_descriptions: list[str] = []
+        self._updating_ports = False
+        self._manual_port_text: str | None = None
         self._build()
 
     def _build(self) -> None:
@@ -26,7 +31,12 @@ class EquipmentPanel(wx.Panel):
         box = wx.StaticBoxSizer(box_ctrl, wx.VERTICAL)
         port_row = wx.BoxSizer(wx.HORIZONTAL)
         port_label = wx.StaticText(box_ctrl, label="Porta serial:")
-        self.port_choice = wx.Choice(box_ctrl, name="Porta serial do equipamento")
+        self.port_choice = wx.ComboBox(
+            box_ctrl,
+            value="",
+            style=wx.CB_DROPDOWN | wx.TE_PROCESS_ENTER,
+            name="Porta serial do equipamento",
+        )
         self.port_choice.SetName("Porta serial do equipamento")
         self.refresh_button = wx.Button(
             box_ctrl, label="Atualizar lista de portas", name="Atualizar lista de portas"
@@ -35,6 +45,9 @@ class EquipmentPanel(wx.Panel):
         port_row.Add(self.port_choice, 1, wx.RIGHT, 6)
         port_row.Add(self.refresh_button, 0)
         box.Add(port_row, 0, wx.EXPAND | wx.ALL, 6)
+        self.port_hint = wx.StaticText(box_ctrl, label="")
+        self.port_hint.SetName("Ajuda da porta serial")
+        box.Add(self.port_hint, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
 
         self.simulated_check = wx.CheckBox(
             box_ctrl,
@@ -102,34 +115,111 @@ class EquipmentPanel(wx.Panel):
         self.disconnect_button.Bind(wx.EVT_BUTTON, self._on_disconnect)
         self.simulated_check.Bind(wx.EVT_CHECKBOX, self._on_simulated_changed)
         self.read_battery_button.Bind(wx.EVT_BUTTON, self._on_read_battery)
+        self.port_choice.Bind(wx.EVT_TEXT, self._on_port_text)
+        self.port_choice.Bind(wx.EVT_COMBOBOX, self._on_port_text)
+        self.port_choice.Bind(wx.EVT_TEXT_ENTER, self._on_port_enter)
         self.refresh_ports()
         self.set_connected(False)
 
-    def refresh_ports(self) -> None:
-        previous = self.selected_port()
+    def _update_port_hint(self) -> None:
+        text = self.port_choice.GetValue().strip()
+        port = self.selected_port()
+        if port is not None:
+            index = self._port_devices.index(port) if port in self._port_devices else -1
+            if index >= 0:
+                description = self._port_descriptions[index]
+                if description:
+                    self.port_hint.SetLabel(
+                        f"Porta detectada: {port} — {description}. "
+                        "Escolha na lista ou digite outra porta, se necessário."
+                    )
+                else:
+                    self.port_hint.SetLabel(
+                        f"Porta detectada: {port}. "
+                        "Escolha na lista ou digite outra porta, se necessário."
+                    )
+                return
+            self.port_hint.SetLabel(
+                f"Porta digitada manualmente: {port}. "
+                "Use Atualizar lista de portas para procurar novamente."
+            )
+            return
+        if text:
+            self.port_hint.SetLabel(
+                "Porta inválida. Digite um nome como COM5 ou escolha uma porta da lista."
+            )
+        elif self._port_devices:
+            self.port_hint.SetLabel(
+                "Escolha uma porta na lista ou digite o nome, por exemplo COM5."
+            )
+        else:
+            self.port_hint.SetLabel(
+                "Nenhuma porta detectada. Digite a porta manualmente, por exemplo COM5, "
+                "ou use Atualizar lista de portas."
+            )
+
+    def refresh_ports(self, announce: bool = True) -> None:
+        previous_device = self.selected_port()
+        manual_text = self._manual_port_text
+        manual_device = normalize_serial_port(manual_text) if manual_text else None
         ports = self.frame.controller.list_ports()
         self._port_devices = [device for device, _ in ports]
-        self.port_choice.Clear()
-        if not ports:
-            self.port_choice.Append("Nenhuma porta serial encontrada")
-            self.port_choice.SetSelection(0)
-        else:
-            for device, description in ports:
-                label = f"{device} — {description}" if description else device
+        self._port_descriptions = [description for _, description in ports]
+        labels = [
+            f"{device} — {description}" if description else device
+            for device, description in ports
+        ]
+        self._port_labels = labels
+        target_label = ""
+        if previous_device in self._port_devices:
+            target_label = labels[self._port_devices.index(previous_device)]
+        elif manual_device:
+            target_label = manual_device
+        elif manual_text:
+            target_label = manual_text
+        elif labels:
+            target_label = labels[0]
+        self._updating_ports = True
+        try:
+            self.port_choice.Clear()
+            for label in labels:
                 self.port_choice.Append(label)
-            if previous in self._port_devices:
-                self.port_choice.SetSelection(self._port_devices.index(previous))
-            else:
-                self.port_choice.SetSelection(0)
-        self.frame.log(
-            f"{len(ports)} porta(s) serial(is) encontrada(s).", "info"
-        )
+            self.port_choice.SetValue(target_label)
+        finally:
+            self._updating_ports = False
+        self._update_port_hint()
+        if not announce:
+            return
+        if ports:
+            described = "; ".join(
+                f"{device} ({description})" if description else device
+                for device, description in ports
+            )
+            self.frame.log(
+                f"{len(ports)} porta(s) serial(is) encontrada(s): {described}.",
+                "info",
+            )
+        else:
+            self.frame.log("Nenhuma porta serial encontrada.", "aviso")
+
+    def _on_port_text(self, event: wx.CommandEvent) -> None:
+        if self._updating_ports:
+            return
+        text = self.port_choice.GetValue().strip()
+        self._manual_port_text = self.selected_port() or text or None
+        self._update_port_hint()
+
+    def _on_port_enter(self, event: wx.CommandEvent) -> None:
+        self._on_connect(event)
 
     def selected_port(self) -> str | None:
-        index = self.port_choice.GetSelection()
-        if index < 0 or index >= len(self._port_devices):
+        text = self.port_choice.GetValue().strip()
+        if not text:
             return None
-        return self._port_devices[index]
+        for label, device in zip(self._port_labels, self._port_devices):
+            if text == label:
+                return device
+        return normalize_serial_port(text)
 
     def set_busy(self, busy: bool) -> None:
         self.connect_button.Enable(not busy)
@@ -141,6 +231,7 @@ class EquipmentPanel(wx.Panel):
         self.connect_button.Enable(not connected)
         self.disconnect_button.Enable(connected)
         self.port_choice.Enable(not connected)
+        self.refresh_button.Enable(not connected)
         self.simulated_check.Enable(not connected)
         self.read_battery_button.Enable(connected)
         if not connected:
@@ -251,12 +342,14 @@ class EquipmentPanel(wx.Panel):
 
     def _on_connect(self, event: wx.CommandEvent) -> None:
         simulated = self.simulated_check.GetValue()
+        if not simulated:
+            self.refresh_ports(announce=False)
         port = self.selected_port()
         if not simulated and not port:
             self.frame.show_error(
-                "Nenhuma porta serial selecionada. Conecte o equipamento, "
-                "atualize a lista ou marque a opção de simulador."
+                serial_port_error(self.port_choice.GetValue())
             )
+            self.port_choice.SetFocus()
             return
         self.frame.connect_device(port, simulated)
 
@@ -265,5 +358,6 @@ class EquipmentPanel(wx.Panel):
 
     def _on_simulated_changed(self, event: wx.CommandEvent) -> None:
         simulated = self.simulated_check.GetValue()
-        self.port_choice.Enable(not simulated)
-        self.refresh_button.Enable(not simulated)
+        enabled = not simulated
+        self.port_choice.Enable(enabled)
+        self.refresh_button.Enable(enabled)

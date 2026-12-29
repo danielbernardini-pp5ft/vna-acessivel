@@ -8,6 +8,11 @@ from datetime import datetime
 from pathlib import Path
 
 from .devices.nanovna_h4 import NanoVNAH4
+from .devices.serial_ports import (
+    normalize_serial_port,
+    serial_port_error,
+    sort_serial_ports,
+)
 from .devices.transports import FakeTransport, SerialTransport
 
 READ_ONLY_COMMANDS = (
@@ -34,10 +39,12 @@ def list_ports() -> list[tuple[str, str]]:
         from serial.tools import list_ports as serial_list_ports
     except ImportError:
         return []
-    return [
-        (port.device, port.description or "")
-        for port in serial_list_ports.comports()
-    ]
+    return sort_serial_ports(
+        [
+            (port.device, port.description or "")
+            for port in serial_list_ports.comports()
+        ]
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,8 +88,12 @@ def main(argv: list[str] | None = None) -> int:
         transport = FakeTransport()
         label = "SIMULADOR"
     else:
-        transport = SerialTransport(args.port)
-        label = args.port
+        normalized = normalize_serial_port(args.port)
+        if normalized is None:
+            print(serial_port_error(args.port), file=sys.stderr)
+            return 2
+        transport = SerialTransport(normalized)
+        label = normalized
 
     driver = NanoVNAH4(transport)
     sections: list[str] = [

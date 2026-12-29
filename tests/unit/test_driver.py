@@ -86,7 +86,7 @@ def test_scan_can_be_cancelled_before_start():
 def test_connect_timeout_raises_device_error():
     transport = FakeTransport(fail_commands=("info",))
     driver = NanoVNAH4(transport)
-    with pytest.raises(DeviceError):
+    with pytest.raises(DeviceError, match="protocolo binário"):
         driver.connect()
     assert not transport.is_open
 
@@ -123,6 +123,34 @@ def test_driver_parses_model_from_board_line():
     assert NanoVNAH4._parse_model(info) == "NanoVNA-H 4"
 
 
+def test_driver_parses_text_console_model_variants():
+    assert NanoVNAH4._parse_model("NanoVNA-H 4\nBuild time: 2026") == "NanoVNA-H 4"
+    assert (
+        NanoVNAH4._parse_model("NanoVNA-F_V2\nFrequency: 50k ~ 3GHz")
+        == "NanoVNA-F_V2"
+    )
+    assert (
+        NanoVNAH4._parse_model("Model: NanoVNA-F V3\nFrequency: 50k ~ 6.3GHz")
+        == "NanoVNA-F V3"
+    )
+    assert (
+        NanoVNAH4._parse_model("Hardware: NanoVNA V2 Plus4")
+        == "NanoVNA V2 Plus4"
+    )
+
+
+def test_driver_parses_frequency_range_from_text_console_models():
+    assert NanoVNAH4._parse_frequency_range(
+        "Model: NanoVNA-F_V2\nFrequency: 50k ~ 3GHz"
+    ) == (50_000, 3_000_000_000)
+    assert NanoVNAH4._parse_frequency_range(
+        "Frequency: 10k - 1.5GHz"
+    ) == (10_000, 1_500_000_000)
+    assert NanoVNAH4._parse_frequency_range(
+        "NanoVNA-H4 50kHz to 1.5GHz"
+    ) == (50_000, 1_500_000_000)
+
+
 def test_driver_parses_frequency_range_with_hyphen():
     info = "Frequency: 50k-1.5GHz"
     assert NanoVNAH4._parse_frequency_range(info) == (50_000, 1_500_000_000)
@@ -157,8 +185,58 @@ def test_real_like_capabilities_do_not_invent_max_points():
     assert capabilities.max_points is None
     assert capabilities.supports_scan
     assert not capabilities.validated
+    assert any("Compatibilidade" in note for note in capabilities.notes)
     points = driver.scan(SweepConfig(76_000_000, 108_000_000, 21))
     assert len(points) == 21
+
+
+def test_text_console_model_uses_detected_capabilities_without_sd_or_invented_limits():
+    class FTTransport(FakeTransport):
+        def __init__(self):
+            super().__init__(
+                model="NanoVNA-F_V2",
+                firmware="0.5.0",
+                error_commands={
+                    "help": (
+                        "help: lists all the registered commands\n"
+                        "info: NanoVNA-F V2 info\n"
+                        "scan: usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]\n"
+                        "sweep: usage: sweep [start(Hz)] [stop(Hz)] [points]\n"
+                        "frequencies: usage: frequencies\n"
+                        "data: usage: data [array]\n"
+                        "cal: usage: cal [load|open|short|thru|done|reset|on|off]\n"
+                    )
+                },
+            )
+            self.capabilities_hint = None
+
+    transport = FTTransport()
+    driver = NanoVNAH4(transport)
+    info = driver.connect()
+    capabilities = driver.capabilities
+    assert info.model == "NanoVNA-F_V2"
+    assert info.firmware == "0.5.0"
+    assert capabilities.supports_scan
+    assert capabilities.supports_cal_status
+    assert not capabilities.supports_sd_card
+    assert capabilities.max_points is None
+    assert not capabilities.validated
+    points = driver.scan(SweepConfig(90_000_000, 110_000_000, 21))
+    assert len(points) == 21
+
+
+def test_firmware_point_limit_error_is_reported_without_inventing_success():
+    transport = FakeTransport(
+        error_commands={
+            "scan": "sweep points exceeds range 11 -201",
+            "sweep": "sweep points exceeds range 11 -201",
+        }
+    )
+    transport.capabilities_hint = None
+    driver = NanoVNAH4(transport)
+    driver.connect()
+    with pytest.raises(DeviceError, match="exceed"):
+        driver.scan(SweepConfig(76_000_000, 108_000_000, 401))
 
 
 def test_scan_after_disconnect_raises_understandable_error():
@@ -223,7 +301,7 @@ def test_driver_serializes_operations():
     assert results == [21]
     assert transport.calls.count("info") == 2
 
-
+
 
 
 def test_driver_detects_scan_command_in_single_line_help():

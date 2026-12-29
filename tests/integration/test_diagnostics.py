@@ -21,3 +21,10 @@ def test_diagnostics_requires_port_or_simulator(capsys):
     assert exit_code == 2
     captured = capsys.readouterr()
     assert "--sim" in captured.err
+
+
+def test_diagnostics_rejects_invalid_serial_port(capsys):
+    exit_code = diagnostics.main(["--port", "COM999"])
+    assert exit_code == 2
+    captured = capsys.readouterr()
+    assert "Porta serial inválida" in captured.err

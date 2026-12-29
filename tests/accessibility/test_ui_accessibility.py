@@ -292,6 +292,82 @@ def test_tools_has_accessible_sd_card_button(frame):
     assert frame.GetMenuBar() is not None
 
 
+def test_equipment_port_can_be_typed_even_when_list_only_has_stale_com3(frame, monkeypatch):
+    panel = frame.equipment_panel
+    assert isinstance(panel.port_choice, wx.ComboBox)
+    monkeypatch.setattr(
+        frame.controller, "list_ports", lambda: [("COM3", "Porta antiga")]
+    )
+    panel.refresh_ports()
+    assert panel.selected_port() == "COM3"
+    panel.port_choice.SetValue("COM5")
+    if hasattr(panel, "_on_port_text"):
+        wx.Yield()
+    assert panel.selected_port() == "COM5"
+    assert "COM5" in panel.port_hint.GetLabel()
+
+    monkeypatch.setattr(
+        frame.controller,
+        "list_ports",
+        lambda: [("COM5", "USB Serial Device (COM5)")],
+    )
+    panel.refresh_ports()
+    assert panel.selected_port() == "COM5"
+    assert "USB Serial Device" in panel.port_choice.GetValue()
+
+
+def test_equipment_refresh_keeps_same_port_when_description_changes(frame, monkeypatch):
+    panel = frame.equipment_panel
+    monkeypatch.setattr(
+        frame.controller, "list_ports", lambda: [("COM5", "Descrição antiga")]
+    )
+    panel.refresh_ports()
+    assert panel.selected_port() == "COM5"
+    monkeypatch.setattr(
+        frame.controller,
+        "list_ports",
+        lambda: [
+            ("COM3", "Serial Padrão por link Bluetooth (COM3)"),
+            ("COM5", "USB Serial Device (COM5)"),
+        ],
+    )
+    panel.refresh_ports()
+    assert panel.selected_port() == "COM5"
+    assert "USB Serial Device" in panel.port_choice.GetValue()
+
+
+def test_equipment_refresh_preserves_manually_typed_port(frame, monkeypatch):
+    panel = frame.equipment_panel
+    panel.port_choice.SetValue("COM7")
+    panel._on_port_text(None)
+    monkeypatch.setattr(
+        frame.controller, "list_ports", lambda: [("COM3", "Porta antiga")]
+    )
+    panel.refresh_ports()
+    assert panel.selected_port() == "COM7"
+    assert panel.port_choice.GetValue() == "COM7"
+
+
+def test_equipment_connect_uses_typed_port_and_rejects_invalid(frame, monkeypatch):
+    panel = frame.equipment_panel
+    panel.port_choice.SetValue("com9")
+    panel._on_port_text(None)
+    calls = []
+    monkeypatch.setattr(
+        frame, "connect_device", lambda port, simulated: calls.append((port, simulated))
+    )
+    panel._on_connect(None)
+    assert calls == [("COM9", False)]
+
+    errors = []
+    monkeypatch.setattr(frame, "show_error", errors.append)
+    panel.port_choice.SetValue("abc")
+    panel._on_port_text(None)
+    panel._on_connect(None)
+    assert errors
+    assert "Porta serial inválida" in errors[-1]
+
+
 def test_equipment_battery_read_in_simulator_and_unsupported(frame):
     from vna_acessivel.domain.models import BatteryStatus
 

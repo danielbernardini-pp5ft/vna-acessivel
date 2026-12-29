@@ -116,3 +116,10 @@ def test_disconnect_is_idempotent(controller):
     controller.disconnect()
     controller.disconnect()
     assert not controller.is_connected
+
+
+def test_connect_serial_rejects_invalid_port_before_opening(controller):
+    with pytest.raises(ValueError, match="Porta serial inválida"):
+        controller.connect_serial("COM257")
+    assert not controller.is_connected
+    assert controller.connected_port is None

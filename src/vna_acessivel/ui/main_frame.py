@@ -12,6 +12,7 @@ from .. import APP_NAME, APP_VERSION
 from .. import updater
 from ..application.controller import AppController
 from ..devices.base import OperationCancelled
+from ..devices.serial_ports import normalize_serial_port, serial_port_error
 from ..domain.calculations import min_swr_point
 from ..domain.formatting import format_marker, format_swr
 from ..domain.models import Marker, Measurement, SweepConfig, SweepPoint
@@ -99,6 +100,8 @@ class MainFrame(wx.Frame):
         self._build_menu()
         self._build_panels()
         self._build_accelerators()
+        self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_page_changed)
+        self.Bind(wx.EVT_ACTIVATE, self._on_frame_activate)
         self.Bind(wx.EVT_CLOSE, self._on_close)
         self.apply_font()
         self.update_device_status()
@@ -296,6 +299,12 @@ class MainFrame(wx.Frame):
                 "Aguarde a varredura terminar ou cancele antes de reconectar."
             )
             return
+        if not simulated:
+            normalized = normalize_serial_port(port)
+            if normalized is None:
+                self.show_error(serial_port_error(port))
+                return
+            port = normalized
         self._connecting = True
         self.equipment_panel.set_busy(True)
         self.measurement_panel.set_status("Conectando ao equipamento...")
@@ -800,6 +809,23 @@ class MainFrame(wx.Frame):
     def _on_quit(self, event: wx.CommandEvent) -> None:
         self.Close()
 
+    def _refresh_ports_if_idle(self) -> None:
+        if self._closing or self._connecting or self.controller.is_connected:
+            return
+        if self.equipment_panel.simulated_check.GetValue():
+            return
+        self.equipment_panel.refresh_ports(announce=False)
+
+    def _on_page_changed(self, event: wx.BookCtrlEvent) -> None:
+        event.Skip()
+        if event.GetSelection() == PAGE_EQUIPMENT:
+            self._refresh_ports_if_idle()
+
+    def _on_frame_activate(self, event: wx.ActivateEvent) -> None:
+        event.Skip()
+        if event.GetActive():
+            self._refresh_ports_if_idle()
+
     def _on_connect_menu(self, event: wx.CommandEvent) -> None:
         if self.controller.is_connected:
             self.notebook.SetSelection(PAGE_EQUIPMENT)
@@ -810,12 +836,15 @@ class MainFrame(wx.Frame):
             )
             return
         simulated = self.equipment_panel.simulated_check.GetValue()
+        if not simulated:
+            self._refresh_ports_if_idle()
         port = self.equipment_panel.selected_port()
         if not simulated and not port:
             self.show_error(
-                "Nenhuma porta serial selecionada. Atualize a lista ou marque "
-                "a opção de simulador."
+                serial_port_error(self.equipment_panel.port_choice.GetValue())
             )
+            self.notebook.SetSelection(PAGE_EQUIPMENT)
+            self.equipment_panel.port_choice.SetFocus()
             return
         self.connect_device(port, simulated)
 
@@ -879,7 +908,9 @@ class MainFrame(wx.Frame):
         text = (
             "Ajuda rápida do VNA Acessível\n\n"
             "Fluxo básico:\n"
-            "1. Na aba Equipamento, atualize a lista, escolha a porta e conecte. "
+            "1. Na aba Equipamento, atualize a lista, escolha a porta ou digite o "
+            "nome dela (por exemplo, COM5) e conecte. Se a porta aparecer travada "
+            "ou errada, digite o nome correto no campo Porta serial. "
             "Para testar sem hardware, marque Usar simulador.\n"
             "2. Na aba Medição, escolha um perfil ou informe início, fim e pontos; "
             "pressione F5 para varrer.\n"
@@ -922,6 +953,10 @@ class MainFrame(wx.Frame):
             "continuam na aba Calibração, junto com o assistente guiado e o "
             "registro local dos slots 0 a 4. Validação das funções novas com "
             "hardware real do NanoVNA-H4 ainda é necessária.\n\n"
+            "Compatibilidade: os modelos com console de texto, como NanoVNA-H, "
+            "H4 e F, são compatíveis; o NanoVNA-H4 com firmware 1.2.44 foi "
+            "validado em hardware real. Modelos com protocolo binário, como "
+            "NanoVNA V2, S-A-A-2, LiteVNA e VNA6000, não são suportados.\n\n"
             "Limitações: TDR e Bluetooth não são implementados nem simulados "
             "sem validação de hardware e protocolo."
         )
@@ -1050,7 +1085,8 @@ class MainFrame(wx.Frame):
     def _on_about(self, event: wx.CommandEvent) -> None:
         wx.MessageBox(
             f"{APP_NAME}\nVersão {APP_VERSION}\n\n"
-            "Aplicação acessível para operação de NanoVNA-H4 com NVDA.\n"
+            "Aplicação acessível para operação de NanoVNA-H, H4 e F com console "
+            "de texto, usando NVDA.\n"
             "Python 3 e wxPython.\n\n"
             "Requisitos condicionais permanecem sujeitos à validação com hardware.",
             "Sobre",

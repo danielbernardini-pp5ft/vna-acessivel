@@ -89,7 +89,16 @@ class NanoVNAH4(Device):
 
     @_serialized
     def identify(self) -> DeviceInfo:
-        info_text = self._command("info")
+        try:
+            info_text = self._command("info")
+        except DeviceError as exc:
+            raise DeviceError(
+                "O equipamento não respondeu ao comando de identificação. "
+                "Verifique a porta e se o firmware usa console de texto "
+                "(NanoVNA-H, H4 ou F). Modelos NanoVNA V2, S-A-A-2, "
+                "LiteVNA e VNA6000 usam protocolo binário e não são "
+                f"suportados. Detalhe: {exc}"
+            ) from exc
         try:
             version_text = self._command("version")
         except (DeviceError, TransportError):
@@ -460,9 +469,12 @@ class NanoVNAH4(Device):
             raise DeviceError("O equipamento não retornou pontos para a varredura.")
         points: list[SweepPoint] = []
         for line in lines:
+            stripped = line.strip()
+            if _looks_like_error_response(stripped):
+                raise DeviceError(f"Resposta do equipamento: {stripped}")
             tokens = line.replace(",", " ").split()
             if len(tokens) == 1 and not _looks_numeric(tokens[0]):
-                raise DeviceError(f"Resposta do equipamento: {line.strip()}")
+                raise DeviceError(f"Resposta do equipamento: {stripped}")
             if len(tokens) < 3:
                 raise DeviceError(
                     "Formato de resposta da varredura não reconhecido."
@@ -485,11 +497,18 @@ class NanoVNAH4(Device):
     def _sweep_and_data(
         self, config: SweepConfig, cancel: threading.Event | None
     ) -> list[SweepPoint]:
-        self._command(f"sweep {config.start_hz} {config.stop_hz} {config.points}")
+        sweep_response = self._command(
+            f"sweep {config.start_hz} {config.stop_hz} {config.points}"
+        ).strip()
+        if _looks_like_error_response(sweep_response):
+            raise DeviceError(f"Resposta do equipamento: {sweep_response}")
         self._check_cancel(cancel)
         frequency_response = self._command("frequencies", max(3.0, config.points * 0.02))
         frequencies: list[int] = []
         for line in frequency_response.splitlines():
+            stripped = line.strip()
+            if _looks_like_error_response(stripped):
+                raise DeviceError(f"Resposta do equipamento: {stripped}")
             tokens = line.replace(",", " ").split()
             if not tokens:
                 continue
@@ -497,21 +516,24 @@ class NanoVNAH4(Device):
                 frequencies.append(int(float(tokens[0])))
             except ValueError as exc:
                 raise DeviceError(
-                    f"Resposta de frequências inválida: {line.strip()}"
+                    f"Resposta de frequências inválida: {stripped}"
                 ) from exc
         data_response = self._command("data 0", max(3.0, config.points * 0.02))
         gammas: list[complex] = []
         for line in data_response.splitlines():
+            stripped = line.strip()
+            if _looks_like_error_response(stripped):
+                raise DeviceError(f"Resposta do equipamento: {stripped}")
             tokens = line.replace(",", " ").split()
             if not tokens:
                 continue
             if len(tokens) < 2:
-                raise DeviceError(f"Resposta de dados inválida: {line.strip()}")
+                raise DeviceError(f"Resposta de dados inválida: {stripped}")
             try:
                 gammas.append(complex(float(tokens[0]), float(tokens[1])))
             except ValueError as exc:
                 raise DeviceError(
-                    f"Resposta de dados inválida: {line.strip()}"
+                    f"Resposta de dados inválida: {stripped}"
                 ) from exc
         self._check_cancel(cancel)
         if len(frequencies) != config.points:
@@ -577,6 +599,12 @@ class NanoVNAH4(Device):
             notes.extend(hint.notes)
         else:
             notes.append(
+                "Compatibilidade: console de texto de NanoVNA-H, H4 e F; "
+                "validação completa em hardware real apenas no NanoVNA-H4 "
+                "com firmware 1.2.44. Calibração, bateria e cartão SD dependem "
+                "do firmware."
+            )
+            notes.append(
                 "Limite máximo de pontos não confirmado; valide com o firmware instalado."
             )
         if min_frequency is None:
@@ -601,7 +629,19 @@ class NanoVNAH4(Device):
         match = re.search(r"Model\s*:\s*(.+)", info_text, re.IGNORECASE)
         if not match:
             match = re.search(r"Board\s*:\s*(.+)", info_text, re.IGNORECASE)
-        return match.group(1).strip() if match else None
+        if match:
+            return match.group(1).strip()
+        model_pattern = re.compile(
+            r"\b(NanoVNA(?:[\s_-]?H\s*4|[\s_-]?H|[\s_-]?F(?:[\s_-]*V[23])?|"
+            r"[\s_-]?V2(?:\s*Plus4(?:\s*Pro)?|\s*Plus5|\s*Plus)?)?|"
+            r"S-?A-?A-?2N?|SAA-?2N?|LiteVNA(?:\s*\d+)?|TinyVNA)\b",
+            re.IGNORECASE,
+        )
+        for line in info_text.splitlines():
+            match = model_pattern.search(line)
+            if match:
+                return match.group(1).strip()
+        return None
 
     @staticmethod
     def _parse_serial(text: str) -> str:
@@ -629,26 +669,21 @@ class NanoVNAH4(Device):
 
     @staticmethod
     def _parse_frequency_range(info_text: str) -> tuple[int | None, int | None]:
+        range_pattern = re.compile(
+            r"([0-9]+(?:[.,][0-9]+)?\s*[kKmMgG]?(?:\s*hz)?)"
+            r"\s*(?:~|to\b|\s+a\s+|[-–—])\s*"
+            r"([0-9]+(?:[.,][0-9]+)?\s*[kKmMgG]?(?:\s*hz)?)",
+            re.IGNORECASE,
+        )
         for line in info_text.splitlines():
-            if "freq" not in line.lower():
+            lower = line.lower()
+            if "freq" not in lower and "hz" not in lower:
                 continue
-            content = line.split(":", 1)[1] if ":" in line else line
-            parts = re.split(
-                r"\s*~\s*|\s+a\s+|\s+to\s+|\s+-\s+", content, maxsplit=1
-            )
-            if len(parts) != 2:
-                compact = re.match(
-                    r"\s*([0-9]+(?:[.,][0-9]+)?\s*[kKmMgG]?(?:hz)?)"
-                    r"\s*-\s*"
-                    r"([0-9]+(?:[.,][0-9]+)?\s*[kKmMgG]?(?:hz)?)",
-                    content,
-                    re.IGNORECASE,
-                )
-                if not compact:
-                    continue
-                parts = [compact.group(1), compact.group(2)]
-            start = _parse_frequency_token(parts[0])
-            stop = _parse_frequency_token(parts[1])
+            match = range_pattern.search(line)
+            if not match:
+                continue
+            start = _parse_frequency_token(match.group(1))
+            stop = _parse_frequency_token(match.group(2))
             if start is not None and stop is not None:
                 if start > stop:
                     start, stop = stop, start
@@ -674,6 +709,24 @@ def _looks_numeric(token: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _looks_like_error_response(text: str) -> bool:
+    lower = text.strip().lower()
+    if not lower:
+        return False
+    markers = (
+        "error",
+        "err:",
+        "usage:",
+        "not recognised",
+        "not recognized",
+        "not supported",
+        "unknown command",
+        "exceed",
+        "invalid",
+    )
+    return any(marker in lower for marker in markers)
 
 
 def _parse_frequency_token(token: str) -> float | None:
