@@ -19,6 +19,7 @@ class SerialTransport(Transport):
         self.write_timeout = write_timeout
         self._serial = None
         self._read_buffer = bytearray()
+        self.fallback_model: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -42,11 +43,38 @@ class SerialTransport(Transport):
             raise TransportError(
                 f"Não foi possível abrir a porta {self.port}: {exc}"
             ) from exc
+        self._detect_fallback_model()
         try:
             self._serial.reset_input_buffer()
             self._serial.reset_output_buffer()
         except Exception:
             pass
+
+    def _detect_fallback_model(self) -> None:
+        """Lê a descrição USB da porta (ex.: NanoVNA-F Virtual COMPort)."""
+        self.fallback_model = None
+        try:
+            from serial.tools import list_ports
+
+            for info in list_ports.comports():
+                if str(info.device).upper() != str(self.port).upper():
+                    continue
+                candidates = [
+                    getattr(info, "product", None),
+                    getattr(info, "description", None),
+                ]
+                for candidate in candidates:
+                    text = str(candidate or "").strip()
+                    if "nanovna" in text.lower():
+                        self.fallback_model = text
+                        return
+                for candidate in reversed(candidates):
+                    text = str(candidate or "").strip()
+                    if text:
+                        self.fallback_model = text
+                        return
+        except Exception:
+            self.fallback_model = None
 
     def close(self) -> None:
         self._read_buffer = bytearray()

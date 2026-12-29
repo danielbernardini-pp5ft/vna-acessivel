@@ -9,12 +9,13 @@ Oferecer uma forma simples e acessível de usar um analisador de antenas NanoVNA
 ## Equipamento suportado
 
 - **NanoVNA-H4**, firmware 1.2.44, validado em hardware real.
-- **NanoVNA-H, NanoVNA-F, NanoVNA-F V2 e NanoVNA-F V3** com firmware de console de texto: compatíveis pelo protocolo (`info`, `help`, `scan`, `sweep`, `frequencies` e `data`), mas não validados em hardware real neste projeto. A faixa de frequência é lida do `info`; os recursos de calibração, bateria e cartão SD são detectados no `help` do firmware.
+- **NanoVNA-H, NanoVNA-F V2 e NanoVNA-F V3** com firmware de console de texto: compatíveis pelo protocolo (`info`, `help`, `scan`, `sweep`, `frequencies` e `data`), mas não validados em hardware real neste projeto. A faixa de frequência é lida do `info`; os recursos de calibração, bateria e cartão SD são detectados no `help` do firmware.
+- **NanoVNA-F original**: suporte implementado e testado em simulador de protocolo, ainda sem validação em hardware físico. Esse console não tem `info`, `version`, `help` útil, `scan`, `vbat` nem cartão SD; usa **101 pontos fixos**, `sweep início fim` (sem quantidade de pontos) e S21 por `data 1`. O modelo é reconhecido pela descrição USB (`NanoVNA-F Virtual COMPort`) ou pela resposta de `sweep`. Use 101 pontos nas varreduras e na calibração.
 - **Não suportados:** modelos que usam protocolo binário, como **NanoVNA V2, V2 Plus, V2 Plus4, V2 Plus4 Pro, S-A-A-2/SAA-2N, LiteVNA e VNA6000**. Nesses modelos o programa mostra uma mensagem explicativa ao tentar conectar.
 - Comunicação por USB serial (por exemplo, `COM5`). O campo de porta aceita qualquer porta `COM1` a `COM256` digitada manualmente, mesmo que a lista do Windows mostre uma porta antiga como `COM3`.
 - Também inclui um **simulador** interno para testes sem aparelho (`--sim`).
 
-Clones com console de texto podem funcionar se responderem aos mesmos comandos; o programa não presume limites de pontos e mostra a resposta de erro do firmware quando uma varredura é recusada.
+Clones com console de texto podem funcionar se responderem aos mesmos comandos; o programa mostra a resposta de erro do firmware quando uma varredura é recusada. Modelos com protocolo binário próprio (NanoVNA V2, S-A-A-2, LiteVNA e VNA6000) não são suportados.
 
 ## Requisitos de instalação
 
@@ -41,7 +42,7 @@ Clones com console de texto podem funcionar se responderem aos mesmos comandos; 
 
 ### Instalador pronto
 
-O instalador fica em `dist\VNA-Acessivel-Setup-0.3.1.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
+O instalador fica em `dist\VNA-Acessivel-Setup-0.3.2.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
 
 Também é possível baixar o instalador na página de Releases do GitHub:
 https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
@@ -49,7 +50,7 @@ https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
 Para instalar sem interação pela linha de comando:
 
 ```powershell
-& ".\dist\VNA-Acessivel-Setup-0.3.1.exe" /S
+& ".\dist\VNA-Acessivel-Setup-0.3.2.exe" /S
 ```
 
 ### Executável portátil
@@ -100,7 +101,7 @@ Depois de gerar o executável portátil e com o NSIS instalado:
 makensis installer\vna_acessivel.nsi
 ```
 
-O resultado é `dist\VNA-Acessivel-Setup-0.3.1.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
+O resultado é `dist\VNA-Acessivel-Setup-0.3.2.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
 
 ## Conexão USB serial
 
@@ -127,7 +128,7 @@ O programa verifica atualizações no GitHub Releases do repositório `danielber
 - Você também pode verificar manualmente pelo menu **Ferramentas > Verificar atualizações...** ou pelo botão **Verificar atualizações** na aba **Ferramentas**.
 - Sem internet ou se a consulta falhar, o programa continua funcionando normalmente e registra o aviso no log.
 - Ao executar pelo código-fonte, a verificação automática não é feita; a verificação manual baixa o instalador, mas não fecha o programa.
-- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.1.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
+- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.2.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
 
 ## Bateria do NanoVNA
 
@@ -232,11 +233,11 @@ As configurações ficam em `%APPDATA%\VNAAcessivel\settings.json`. Esses arquiv
 
 ## Limitações conhecidas
 
-- Suporte validado em hardware real apenas para **NanoVNA-H4** com firmware 1.2.44. Modelos NanoVNA-H, NanoVNA-F, F V2 e F V3 com console de texto são compatíveis pelo protocolo, mas não foram validados neste projeto.
+- Suporte validado em hardware real apenas para **NanoVNA-H4** com firmware 1.2.44. Modelos NanoVNA-H, NanoVNA-F original, F V2 e F V3 com console de texto são compatíveis pelo protocolo; o NanoVNA-F original foi testado em simulador de protocolo, mas nenhum desses modelos F/H foi validado em hardware físico neste projeto.
 - A seleção editável de porta e a detecção ampliada de modelos foram testadas no simulador e nos testes de interface; não houve novo teste em hardware físico nesta correção. A validação física permanente continua sendo a do NanoVNA-H4 com firmware 1.2.44.
 - A atualização automática depende do GitHub Releases estar acessível e de o Release ter um instalador `.exe` com `Setup` no nome. Ela atualiza apenas a versão instalada pelo instalador; não atualiza a execução pelo código-fonte.
 - A calibração de transmissão (THRU) foi validada com cabo curto entre as portas. **ISOLN** está disponível, mas não foi validada em hardware real.
-- Os limites de frequência/pontos do aparelho real podem não ser lidos automaticamente pelo firmware; o programa não impede todos os valores fora do limite antes de enviar ao aparelho. Foram testados 50 kHz a 1,5 GHz e 401 pontos.
+- Os limites de frequência/pontos do aparelho real podem não ser lidos automaticamente pelo firmware. No NanoVNA-F original o firmware não informa a faixa; a faixa típica é 50 kHz a 1,5 GHz, mas o programa não bloqueia frequências e limita a varredura a 101 pontos fixos. No NanoVNA-H4 foram testados 50 kHz a 1,5 GHz e 401 pontos.
 - **Não há gravação de `.cal` no microSD pelo console USB do firmware 1.2.44**, porque não existe `sd_write`. Para salvar, abrir ou carregar `.cal`, use o menu SD CARD do NanoVNA; o painel do programa apenas lista, baixa (leitura binária) e exclui arquivos.
 - Assistente de calibração, leitura de bateria, métricas avançadas e cartão SD foram implementados e testados no simulador; a validação em hardware real dessas funções novas ainda está pendente. A conferência do assistente no simulador não é conferência física.
 - A estimativa de carga da bateria é aproximada (Li-ion de célula única entre 3300 mV e 4200 mV) e não substitui medição do fabricante.

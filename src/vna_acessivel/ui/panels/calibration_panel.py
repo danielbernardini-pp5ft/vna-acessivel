@@ -378,12 +378,15 @@ class CalibrationPanel(wx.Panel):
             )
         else:
             parts.append("Faixa: não identificada")
-        if caps.min_points is not None:
-            parts.append(f"pontos mínimos: {caps.min_points}")
-        if caps.max_points is not None:
-            parts.append(f"pontos máximos: {caps.max_points}")
+        if caps.max_points is not None and caps.max_points == caps.min_points:
+            parts.append(f"pontos fixos: {caps.min_points}")
         else:
-            parts.append("pontos máximos: não confirmado")
+            if caps.min_points is not None:
+                parts.append(f"pontos mínimos: {caps.min_points}")
+            if caps.max_points is not None:
+                parts.append(f"pontos máximos: {caps.max_points}")
+            else:
+                parts.append("pontos máximos: não confirmado")
         if not caps.validated:
             parts.append("Limites não validados com hardware real.")
         self.label_limits.SetLabel("; ".join(parts) + ".")

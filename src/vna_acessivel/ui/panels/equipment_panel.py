@@ -299,17 +299,34 @@ class EquipmentPanel(wx.Panel):
             )
         else:
             lines.append("Faixa de frequência: não identificada.")
-        max_points = (
-            str(capabilities.max_points)
-            if capabilities.max_points is not None
-            else "não confirmado"
-        )
-        lines.append(
-            f"Pontos por varredura: mínimo {capabilities.min_points}, máximo {max_points}"
-        )
+        if (
+            capabilities.max_points is not None
+            and capabilities.max_points == capabilities.min_points
+        ):
+            lines.append(
+                "Pontos por varredura: quantidade fixa de "
+                f"{capabilities.min_points}"
+            )
+        else:
+            max_points = (
+                str(capabilities.max_points)
+                if capabilities.max_points is not None
+                else "não confirmado"
+            )
+            lines.append(
+                f"Pontos por varredura: mínimo {capabilities.min_points}, máximo {max_points}"
+            )
         lines.append(
             "Varredura pelo comando scan: "
             + ("suportada" if capabilities.supports_scan else "não detectada")
+        )
+        lines.append(
+            "Pontos configuráveis no comando sweep: "
+            + ("sim" if capabilities.supports_sweep_points else "não (pontos fixos)")
+        )
+        lines.append(
+            "Medição S21 disponível: "
+            + ("sim" if capabilities.supports_s21 else "não detectada")
         )
         lines.append(
             "Estado de calibração consultável: "

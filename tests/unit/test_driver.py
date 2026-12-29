@@ -2,9 +2,13 @@ import threading
 
 import pytest
 
-from vna_acessivel.devices.base import DeviceError, OperationCancelled
+from vna_acessivel.devices.base import DeviceError, OperationCancelled, TransportError
 from vna_acessivel.devices.nanovna_h4 import NanoVNAH4
-from vna_acessivel.devices.transports import FakeTransport, synthetic_s11
+from vna_acessivel.devices.transports import (
+    FakeTransport,
+    synthetic_s11,
+    synthetic_s21,
+)
 from vna_acessivel.domain.models import SweepConfig
 
 
@@ -55,6 +59,98 @@ def test_scan_falls_back_to_sweep_and_data():
     assert any(call.startswith("sweep 90000000 110000000 21") for call in calls)
     assert "frequencies" in calls
     assert "data 0" in calls
+    assert "data 1" in calls
+    assert all(point.s21 is not None for point in points)
+
+
+class NanoVnaFOriginalTransport(FakeTransport):
+    """Simula o console do NanoVNA-F original: sem info/help/scan e 101 pontos."""
+
+    def __init__(self):
+        super().__init__(model="NanoVNA-F")
+        self.capabilities_hint = None
+        self.fallback_model = "NanoVNA-F Virtual COMPort"
+        self._sweep = (50_000, 1_500_000_000, 101)
+        self._last_frequencies = []
+
+    def write(self, data: bytes) -> None:
+        if not self._open:
+            raise TransportError("Equipamento desconectado.")
+        command = data.decode("ascii", errors="replace").strip()
+        if not command:
+            self._pending = b"ch>"
+            return
+        self.calls.append(command)
+        response = self._respond(command)
+        # O NanoVNA-F original ecoa o comando antes da resposta.
+        self._pending = (command + "\r\n" + response + "\r\nch>").encode("ascii")
+
+    def _respond(self, command: str) -> str:
+        if command == "sweep":
+            start, stop, _ = self._sweep
+            return f"{start} {stop} 101"
+        if command.startswith("sweep "):
+            parts = command.split()
+            if len(parts) == 3:
+                self._sweep = (int(parts[1]), int(parts[2]), 101)
+                return ""
+            return "usage: sweep {start} {stop}"
+        if command == "frequencies":
+            self._last_frequencies = self._frequencies(*self._sweep)
+            return "\r\n".join(str(f) for f in self._last_frequencies)
+        if command == "data 0":
+            return "\r\n".join(
+                f"{synthetic_s11(f).real:.6f} {synthetic_s11(f).imag:.6f}"
+                for f in self._last_frequencies
+            )
+        if command == "data 1":
+            return "\r\n".join(
+                f"{synthetic_s21(f).real:.6f} {synthetic_s21(f).imag:.6f}"
+                for f in self._last_frequencies
+            )
+        if command == "cal":
+            return "load open short thru isoln Es Er Et cal'ed"
+        if command.startswith("cal "):
+            return ""
+        return ""
+
+
+def test_connect_and_scan_original_nanovna_f():
+    transport = NanoVnaFOriginalTransport()
+    driver = NanoVNAH4(transport)
+    info = driver.connect()
+    assert info.model == "NanoVNA-F"
+    assert info.firmware == "desconhecido"
+    assert info.serial == ""
+    assert info.identified
+    caps = driver.capabilities
+    assert not caps.supports_scan
+    assert not caps.supports_sweep_points
+    assert caps.supports_s21
+    assert caps.supports_cal_status
+    assert not caps.supports_sd_card
+    assert caps.min_points == 101
+    assert caps.max_points == 101
+    assert any("101 pontos fixos" in note for note in caps.notes)
+
+    points = driver.scan(SweepConfig(87_500_000, 108_000_000, 101))
+    assert len(points) == 101
+    assert points[0].frequency_hz == 87_500_000
+    assert points[-1].frequency_hz == 108_000_000
+    assert all(point.s21 is not None for point in points)
+    assert "sweep 87500000 108000000" in transport.calls
+    assert "sweep 87500000 108000000 101" not in transport.calls
+    assert "frequencies" in transport.calls
+    assert "data 0" in transport.calls
+    assert "data 1" in transport.calls
+
+    driver.apply_sweep_config(SweepConfig(3_000_000, 30_000_000, 101))
+    assert "sweep 3000000 30000000" in transport.calls
+    assert "sweep 3000000 30000000 101" not in transport.calls
+    with pytest.raises(DeviceError, match="101"):
+        driver.scan(SweepConfig(87_500_000, 108_000_000, 201))
+    with pytest.raises(DeviceError, match="fixa"):
+        driver.scan(SweepConfig(87_500_000, 108_000_000, 201))
 
 
 def test_scan_rejects_incomplete_data():
@@ -121,6 +217,21 @@ def test_driver_parses_model_from_board_line():
         "Version: 1.2.44\n"
     )
     assert NanoVNAH4._parse_model(info) == "NanoVNA-H 4"
+
+
+def test_driver_cleans_usb_fallback_model_names():
+    assert (
+        NanoVNAH4._clean_model_name("NanoVNA-F Virtual COMPort")
+        == "NanoVNA-F"
+    )
+    assert NanoVNAH4._clean_model_name("NanoVNA-H") == "NanoVNA-H"
+    assert NanoVNAH4._clean_model_name("USB Serial") is None
+    assert NanoVNAH4._clean_model_name("Virtual COMPort") is None
+    assert NanoVNAH4._parse_sweep_triplet("50000 1500000000 101") == (
+        50_000,
+        1_500_000_000,
+        101,
+    )
 
 
 def test_driver_parses_text_console_model_variants():

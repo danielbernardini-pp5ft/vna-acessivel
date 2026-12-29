@@ -96,6 +96,7 @@ class DeviceCapabilities:
     min_points: int = 2
     max_points: int | None = None
     supports_scan: bool = False
+    supports_sweep_points: bool = True
     supports_s21: bool = False
     supports_cal_status: bool = False
     supports_sd_card: bool = False

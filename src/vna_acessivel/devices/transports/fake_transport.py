@@ -240,6 +240,12 @@ class FakeTransport(Transport):
                 f"{synthetic_s11(f).real:.6f} {synthetic_s11(f).imag:.6f}"
                 for f in frequencies
             )
+        if command == "data 1":
+            frequencies = self._last_frequencies or self._frequencies(*self._sweep)
+            return "\r\n".join(
+                f"{synthetic_s21(f).real:.6f} {synthetic_s21(f).imag:.6f}"
+                for f in frequencies
+            )
         if command.startswith("scan "):
             return self._scan(command)
         if command in ("pause", "resume"):

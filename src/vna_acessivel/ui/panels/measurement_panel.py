@@ -264,12 +264,17 @@ class MeasurementPanel(wx.Panel):
         else:
             text = "Faixa do equipamento não identificada; "
         if capabilities.max_points is not None:
-            text += (
-                f"pontos de {capabilities.min_points} a {capabilities.max_points}."
-            )
+            if capabilities.max_points == capabilities.min_points:
+                text += f"quantidade fixa de {capabilities.max_points} pontos."
+            else:
+                text += (
+                    f"pontos de {capabilities.min_points} a {capabilities.max_points}."
+                )
             self.points_spin.SetRange(
                 capabilities.min_points, capabilities.max_points
             )
+            if capabilities.max_points == capabilities.min_points:
+                self.points_spin.SetValue(capabilities.max_points)
         else:
             text += (
                 f"pontos a partir de {capabilities.min_points}; máximo não confirmado."

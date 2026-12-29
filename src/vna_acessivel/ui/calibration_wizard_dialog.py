@@ -82,9 +82,21 @@ class CalibrationAssistantDialog(wx.Dialog):
         grid.AddGrowableCol(1, 1)
         measurement = self.frame.measurement
         config = measurement.config if measurement is not None else None
+        caps = self.frame.controller.capabilities
+        fixed_points = (
+            caps.max_points
+            if caps is not None
+            and caps.max_points is not None
+            and caps.max_points == caps.min_points
+            else None
+        )
         start_value = format_mhz(config.start_hz) if config else "76"
         stop_value = format_mhz(config.stop_hz) if config else "108"
-        points_value = str(config.points) if config else "401"
+        points_value = (
+            str(config.points)
+            if config
+            else (str(fixed_points) if fixed_points is not None else "401")
+        )
 
         def add_field(label_text: str, field_name: str, value: str) -> wx.TextCtrl:
             label = wx.StaticText(config_box_ctrl, label=label_text)
@@ -106,8 +118,9 @@ class CalibrationAssistantDialog(wx.Dialog):
             "Frequência final do assistente em MHz",
             stop_value,
         )
+        suggested_points = fixed_points if fixed_points is not None else 401
         self.field_points = add_field(
-            "Pontos (sugerido 401):",
+            f"Pontos (sugerido {suggested_points}):",
             "Quantidade de pontos do assistente",
             points_value,
         )

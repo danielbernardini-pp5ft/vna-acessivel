@@ -119,7 +119,28 @@ class NanoVNAH4(Device):
         if "not recognised" in serial_number.lower():
             serial_number = ""
 
-        model = self._parse_model(info_text) or "desconhecido"
+        identified = bool(
+            info_text
+            or version_text
+            or help_text
+            or self._parse_sweep_triplet(current_sweep)
+        )
+        if not identified:
+            # O NanoVNA-F original não tem info/version/help úteis,
+            # mas responde ao estado de calibração.
+            try:
+                cal_probe = self._command("cal").lower()
+            except (DeviceError, TransportError):
+                cal_probe = ""
+            identified = any(
+                token in cal_probe
+                for token in ("load", "open", "short", "cal'ed")
+            )
+
+        fallback_model = self._clean_model_name(
+            getattr(self.transport, "fallback_model", None)
+        )
+        model = self._parse_model(info_text) or fallback_model or "desconhecido"
         firmware = self._first_line(version_text) or "desconhecido"
         self._info = DeviceInfo(
             model=model,
@@ -127,9 +148,11 @@ class NanoVNAH4(Device):
             serial=self._parse_serial(serial_number),
             info_text=info_text,
             help_text=help_text,
-            identified=bool(info_text or version_text),
+            identified=identified,
         )
-        self._capabilities = self._build_capabilities(info_text, help_text, current_sweep)
+        self._capabilities = self._build_capabilities(
+            info_text, help_text, current_sweep, model
+        )
         return self._info
 
     @_serialized
@@ -425,7 +448,12 @@ class NanoVNAH4(Device):
         if not self._connected:
             raise DeviceError("Conecte o equipamento antes de aplicar a faixa de frequência.")
         self._validate_config(config)
-        return self._command(f"sweep {config.start_hz} {config.stop_hz} {config.points}")
+        if self._capabilities.supports_sweep_points:
+            return self._command(
+                f"sweep {config.start_hz} {config.stop_hz} {config.points}"
+            )
+        # NanoVNA-F original: sweep aceita só início e fim; usa 101 pontos fixos.
+        return self._command(f"sweep {config.start_hz} {config.stop_hz}")
 
     @_serialized
     def diagnostic_command(self, command: str, timeout: float | None = None) -> str:
@@ -445,6 +473,16 @@ class NanoVNAH4(Device):
                     "A frequência final está acima do limite detectado do equipamento "
                     f"({capabilities.max_frequency_hz / 1e6:.6f} MHz)."
                 )
+        if (
+            capabilities.max_points is not None
+            and capabilities.max_points == capabilities.min_points
+            and config.points != capabilities.max_points
+        ):
+            raise DeviceError(
+                "Este equipamento usa quantidade fixa de "
+                f"{capabilities.max_points} pontos. Ajuste a quantidade de "
+                f"pontos para {capabilities.max_points}."
+            )
         if config.points < capabilities.min_points:
             raise DeviceError(
                 f"A quantidade de pontos deve ser pelo menos {capabilities.min_points}."
@@ -497,28 +535,31 @@ class NanoVNAH4(Device):
     def _sweep_and_data(
         self, config: SweepConfig, cancel: threading.Event | None
     ) -> list[SweepPoint]:
-        sweep_response = self._command(
-            f"sweep {config.start_hz} {config.stop_hz} {config.points}"
-        ).strip()
-        if _looks_like_error_response(sweep_response):
-            raise DeviceError(f"Resposta do equipamento: {sweep_response}")
-        self._check_cancel(cancel)
-        frequency_response = self._command("frequencies", max(3.0, config.points * 0.02))
-        frequencies: list[int] = []
-        for line in frequency_response.splitlines():
-            stripped = line.strip()
-            if _looks_like_error_response(stripped):
-                raise DeviceError(f"Resposta do equipamento: {stripped}")
-            tokens = line.replace(",", " ").split()
-            if not tokens:
-                continue
-            try:
-                frequencies.append(int(float(tokens[0])))
-            except ValueError as exc:
-                raise DeviceError(
-                    f"Resposta de frequências inválida: {stripped}"
-                ) from exc
-        data_response = self._command("data 0", max(3.0, config.points * 0.02))
+        with_points = self._capabilities.supports_sweep_points
+        timeout = max(3.0, config.points * 0.02)
+        if with_points:
+            sweep_response = self._command(
+                f"sweep {config.start_hz} {config.stop_hz} {config.points}"
+            ).strip()
+            self._check_cancel(cancel)
+            if _looks_like_error_response(sweep_response):
+                # Firmwares fixos (como o NanoVNA-F original) usam dois argumentos.
+                self._command(f"sweep {config.start_hz} {config.stop_hz}")
+                self._check_cancel(cancel)
+        else:
+            self._command(f"sweep {config.start_hz} {config.stop_hz}")
+            self._check_cancel(cancel)
+        frequencies = self._read_frequencies(timeout)
+        if with_points and len(frequencies) != config.points:
+            # Alguns firmwares ignoram a quantidade de pontos; tenta sem ela.
+            self._command(f"sweep {config.start_hz} {config.stop_hz}")
+            self._check_cancel(cancel)
+            retry = self._read_frequencies(max(timeout, len(frequencies) * 0.02))
+            if len(retry) == config.points or len(frequencies) != config.points:
+                frequencies = retry
+        data_response = self._command(
+            "data 0", max(3.0, len(frequencies) * 0.02)
+        )
         gammas: list[complex] = []
         for line in data_response.splitlines():
             stripped = line.strip()
@@ -537,16 +578,72 @@ class NanoVNAH4(Device):
                 ) from exc
         self._check_cancel(cancel)
         if len(frequencies) != config.points:
+            extra = ""
+            if (
+                len(frequencies) == 101
+                and not self._capabilities.supports_scan
+                and not self._capabilities.supports_sweep_points
+            ):
+                extra = " O NanoVNA-F original usa 101 pontos fixos."
             raise DeviceError(
                 f"O equipamento retornou {len(frequencies)} frequências "
-                f"para {config.points} pontos."
+                f"para {config.points} pontos.{extra}"
             )
         if len(gammas) != len(frequencies):
             raise DeviceError(
                 f"O equipamento retornou {len(gammas)} amostras "
                 f"para {len(frequencies)} frequências."
             )
-        return [SweepPoint(f, g) for f, g in zip(frequencies, gammas)]
+        s21 = (
+            self._read_s21_data(len(frequencies), max(3.0, len(frequencies) * 0.02))
+            if self._capabilities.supports_s21
+            else None
+        )
+        return [
+            SweepPoint(f, g, s21[index] if s21 is not None else None)
+            for index, (f, g) in enumerate(zip(frequencies, gammas))
+        ]
+
+    def _read_frequencies(self, timeout: float) -> list[int]:
+        frequency_response = self._command("frequencies", timeout)
+        frequencies: list[int] = []
+        for line in frequency_response.splitlines():
+            stripped = line.strip()
+            if _looks_like_error_response(stripped):
+                raise DeviceError(f"Resposta do equipamento: {stripped}")
+            tokens = line.replace(",", " ").split()
+            if not tokens:
+                continue
+            try:
+                frequencies.append(int(float(tokens[0])))
+            except ValueError as exc:
+                raise DeviceError(
+                    f"Resposta de frequências inválida: {stripped}"
+                ) from exc
+        return frequencies
+
+    def _read_s21_data(
+        self, expected_count: int, timeout: float
+    ) -> list[complex] | None:
+        try:
+            response = self._command("data 1", timeout)
+        except DeviceError:
+            return None
+        values: list[complex] = []
+        for line in response.splitlines():
+            stripped = line.strip()
+            if _looks_like_error_response(stripped):
+                return None
+            tokens = line.replace(",", " ").split()
+            if not tokens:
+                continue
+            if len(tokens) < 2:
+                return None
+            try:
+                values.append(complex(float(tokens[0]), float(tokens[1])))
+            except ValueError:
+                return None
+        return values if len(values) == expected_count else None
 
     @_serialized
     def _command(self, command: str, timeout: float | None = None) -> str:
@@ -573,12 +670,25 @@ class NanoVNAH4(Device):
         return "\n".join(lines)
 
     def _build_capabilities(
-        self, info_text: str, help_text: str, current_sweep: str
+        self, info_text: str, help_text: str, current_sweep: str, model: str
     ) -> DeviceCapabilities:
+        model_lower = model.lower()
+        has_nanovna_model = (
+            "nanovna" in model_lower or "nanovna" in info_text.lower()
+        )
+        sweep_triplet = self._parse_sweep_triplet(current_sweep)
+        has_info_text = bool(info_text.strip())
+        has_help_text = bool(help_text.strip())
+        is_original_f = bool(
+            re.search(r"nanovna[-_ ]?f($|\s|virtual|_|\.)", model_lower)
+        ) and not bool(
+            re.search(r"(^|[^a-z0-9])(v2|v3|f2|f3|plus)([^a-z0-9]|$)", model_lower)
+        )
         min_frequency, max_frequency = self._parse_frequency_range(info_text)
         supports_scan = bool(re.search(r"\bscan\b", help_text))
         supports_cal = bool(re.search(r"\bcal\b", help_text))
-        supports_s21 = supports_scan
+        supports_s21 = supports_scan or bool(re.search(r"\bdata\b", help_text))
+        supports_sweep_points = True
         supports_sd = bool(re.search(r"\bsd_list\b", help_text)) and bool(
             re.search(r"\bsd_read\b", help_text)
         )
@@ -586,6 +696,32 @@ class NanoVNAH4(Device):
         min_points = 2
         max_points = None
         validated = False
+        fixed_101 = (is_original_f and not supports_scan) or (
+            not supports_scan
+            and not has_info_text
+            and not has_help_text
+            and sweep_triplet is not None
+            and sweep_triplet[2] == 101
+        )
+        if fixed_101:
+            min_points = 101
+            max_points = 101
+            supports_sweep_points = False
+            supports_cal = True
+            supports_s21 = True
+            notes.append(
+                "Equipamento de console com 101 pontos fixos (NanoVNA-F original): "
+                "usa sweep com início e fim, sem comando scan, e lê S21 por data 1."
+            )
+            if is_original_f:
+                notes.append(
+                    "Faixa típica do NanoVNA-F original: 50 kHz a 1,5 GHz; "
+                    "o firmware não informa a faixa e o app não bloqueia frequências."
+                )
+        elif not has_help_text and (has_nanovna_model or sweep_triplet is not None):
+            # Console textual sem help: cal e data 1 existem nos firmwares NanoVNA.
+            supports_cal = True
+            supports_s21 = True
         hint = getattr(self.transport, "capabilities_hint", None)
         if hint is not None:
             min_frequency = hint.min_frequency_hz or min_frequency
@@ -593,6 +729,7 @@ class NanoVNAH4(Device):
             min_points = hint.min_points
             max_points = hint.max_points
             supports_scan = hint.supports_scan
+            supports_sweep_points = hint.supports_sweep_points
             supports_cal = hint.supports_cal_status
             supports_s21 = hint.supports_s21
             validated = hint.validated
@@ -617,6 +754,7 @@ class NanoVNAH4(Device):
             min_points=min_points,
             max_points=max_points,
             supports_scan=supports_scan,
+            supports_sweep_points=supports_sweep_points,
             supports_s21=supports_s21,
             supports_cal_status=supports_cal,
             supports_sd_card=supports_sd,
@@ -642,6 +780,34 @@ class NanoVNAH4(Device):
             if match:
                 return match.group(1).strip()
         return None
+
+    @staticmethod
+    def _clean_model_name(raw: str | None) -> str | None:
+        """Limpa descrições USB genéricas e sufixos como 'Virtual COMPort'."""
+        if not raw or not str(raw).strip():
+            return None
+        cleaned = re.sub(
+            r"\s*(virtual)?\s*com\s*port\s*$", "", str(raw).strip(), flags=re.IGNORECASE
+        ).strip()
+        if not cleaned:
+            return None
+        lower = cleaned.lower()
+        if "nanovna" not in lower and any(
+            token in lower
+            for token in ("virtual", "usb serial", "serial", "comport", "chibios", "cdc")
+        ):
+            return None
+        return cleaned
+
+    @staticmethod
+    def _parse_sweep_triplet(text: str) -> tuple[int, int, int] | None:
+        tokens = text.split()
+        if len(tokens) < 3:
+            return None
+        try:
+            return int(tokens[0]), int(tokens[1]), int(tokens[2])
+        except ValueError:
+            return None
 
     @staticmethod
     def _parse_serial(text: str) -> str:
