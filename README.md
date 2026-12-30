@@ -244,6 +244,19 @@ Os arquivos exportados são válidos e foram testados com uma medição real da 
 - Testado com o NVDA e com o Visualizador de Fala do NVDA: título, abas, campos, botões, ajuda (F1) e diálogos de calibração foram verificados por fala real.
 - O programa não usa ícones, cores ou posição do mouse como única informação.
 
+### Leitura estruturada dos resultados
+
+A aba **Resultados** mantém a tabela de pontos e apresenta o ponto selecionado em duas seções: **Resumo da medição** (Frequência, ROE, Resistência e Reatância) e **Detalhes técnicos** (Módulo e ângulo da impedância, Parâmetros S11, Parâmetros S21 e Atraso de grupo).
+
+- Cada categoria tem título com nome acessível (`Categoria Frequência`, `Categoria Impedância e ROE`, `Categoria Parâmetros S11` e `Categoria Parâmetros S21`).
+- Cada medida é um item separado em uma lista, com nome, valor, unidade e descrição acessível. Não há uma única caixa de texto com todos os resultados.
+- Use `Tab` para escolher uma categoria e as setas para percorrer as medidas. `Ctrl+C` ou o botão **Copiar valor da medida selecionada** copia somente a medida escolhida. O botão **Copiar resumo da medição** copia o resumo.
+- Os valores são formatados para português do Brasil: vírgula decimal e unidades faladas, como `144 megahertz`, `7,47 para 1`, `50 ohms`, `menos 2,339 decibéis` e `1,997 nanossegundos`. A formatação não altera os valores usados nos cálculos.
+- Ao trocar a frequência na tabela, os valores são atualizados sem anunciar cada tecla no leitor de tela. O NVDA lê a medida somente quando o usuário navega até ela.
+- Quando a medição não tem S21, a categoria Parâmetros S21 explica que os valores não estão disponíveis.
+
+Alteração registrada em 30/12/2026: a antiga caixa de texto única de resultados foi substituída por títulos de categoria, listas de medidas e cópia individual. Cálculos, protocolo, comunicação USB e aquisição de dados não foram alterados. Os testes automatizados cobrem organização semântica, formatação brasileira, precisão numérica, nomes acessíveis, navegação por teclado, cópia individual, atualização de valores e resumo/detalhes técnicos. A validação de fala real com NVDA depende do Visualizador de Fala aberto e não foi executada nesta alteração; foram executados os testes de árvore de acessibilidade e de nomes acessíveis com wxPython.
+
 ### Exibição para baixa visão
 
 Na aba **Configurações**, o grupo **Exibição para baixa visão** oferece:
@@ -292,7 +305,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Cobertura atual: **262 testes coletados**; nesta execução, 257 foram aprovados e 5 testes de fala real do NVDA foram pulados porque o Visualizador de Fala não estava aberto. Incluem:
+Cobertura atual: **294 testes coletados**. Incluem:
 
 - atualização automática (comparação de versões, escolha do instalador, download com verificação de tamanho e SHA-256, script de instalação silenciosa e diálogo acessível);
 - cálculos de ROE, impedância, S11, S21, atraso de grupo, X = 0, largura de banda automática, fator Q, pico e largura de -3 dB de S21;
@@ -302,7 +315,7 @@ Cobertura atual: **262 testes coletados**; nesta execução, 257 foram aprovados
 - calibração, faixa de varredura, assistente guiado OSL e OSL+THRU+ISOLN, validação de sinalizadores, conferência com LOAD e registro persistente por slot;
 - persistência JSON, registro de calibração e exportações CSV, TXT e Touchstone;
 - controlador, análise de antenas e marcadores;
-- acessibilidade da interface;
+- acessibilidade da interface, incluindo a organização semântica dos resultados, formatação brasileira, cópia individual e navegação por teclado;
 - testes com leitor de tela NVDA e Visualizador de Fala (podem ser pulados se o Visualizador de Fala não estiver aberto);
 - automação de interface com pywinauto.
 

@@ -116,8 +116,12 @@ def test_measurement_populates_results_markers_and_analysis(frame):
     )
     frame.set_measurement(measurement)
     assert frame.results_panel.list_ctrl.GetItemCount() == 101
-    assert "ROE" in frame.results_panel.detail_text.GetValue()
-    assert frame.results_panel.summary_text.GetValue()
+    panel = frame.results_panel
+    assert panel.view is not None
+    assert panel.summary_list.GetCount() == 4
+    assert any("ROE" in panel.summary_list.GetString(i) for i in range(4))
+    assert panel.category_lists["s11"].GetCount() == 3
+    assert "S11" in panel.category_lists["s11"].GetString(0)
     frame.create_marker_from_frequency(100_000_000, False)
     assert frame.markers_panel.marker_list.GetCount() == 1
     frame._on_new_marker(None)
@@ -618,8 +622,13 @@ def test_s21_metrics_and_group_delay_appear_in_results_and_markers(frame):
         for index in range(frame.results_panel.list_ctrl.GetColumnCount())
     ]
     assert "Atraso de grupo" in headers
-    assert "S21" in frame.results_panel.detail_text.GetValue()
-    assert "atraso de grupo" in frame.results_panel.detail_text.GetValue()
+    s21_items = [
+        frame.results_panel.category_lists["s21"].GetString(i)
+        for i in range(frame.results_panel.category_lists["s21"].GetCount())
+    ]
+    assert any("S21" in item for item in s21_items)
+    assert any("Atraso de grupo" in item for item in s21_items)
+    assert any("nanossegundos" in item for item in s21_items)
     assert frame.results_panel.list_ctrl.GetItem(0, 10).GetText() != ""
     frame.create_marker_from_frequency(3_000_000, False)
     marker_text = frame.markers_panel.detail_text.GetValue()

@@ -164,15 +164,23 @@ class EquipmentPanel(wx.Panel):
                 "lista de portas."
             )
 
+    def _list_ports(self, report_errors: bool) -> list[tuple[str, str]]:
+        method = self.frame.controller.list_ports
+        try:
+            return method(report_errors=report_errors)
+        except TypeError:
+            # Compatibilidade com listas de portas substituídas em testes.
+            return method()
+
     def refresh_ports(self, announce: bool = True) -> None:
-        ports = self.frame.controller.list_ports(report_errors=True)
+        ports = self._list_ports(report_errors=True)
         self._apply_ports(ports, announce=announce)
 
     def _on_port_timer(self, event: wx.TimerEvent) -> None:
         if self._updating_ports:
             return
         try:
-            ports = self.frame.controller.list_ports(report_errors=False)
+            ports = self._list_ports(report_errors=False)
             current = list(zip(self._port_devices, self._port_descriptions))
             if ports == current:
                 return
