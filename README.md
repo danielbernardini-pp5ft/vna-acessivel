@@ -10,7 +10,10 @@ Oferecer uma forma simples e acessível de usar um analisador de antenas NanoVNA
 
 - **NanoVNA-H4**, firmware 1.2.44, validado em hardware real.
 - **NanoVNA-H, NanoVNA-F V2 e NanoVNA-F V3** com firmware de console de texto: compatíveis pelo protocolo (`info`, `help`, `scan`, `sweep`, `frequencies` e `data`), mas não validados em hardware real neste projeto. A faixa de frequência é lida do `info`; os recursos de calibração, bateria e cartão SD são detectados no `help` do firmware.
-- **NanoVNA-F original**: suporte implementado e testado em simulador fiel ao firmware de protocolo, ainda sem validação em hardware físico. Esse console não tem `info`, `version`, `scan`, `vbat` nem cartão SD; `help` lista os comandos disponíveis (inclui `pause`, `resume`, `sweep`, `data`, `cal`, sem `scan`), usa **101 pontos fixos**, `sweep início fim` (sem quantidade de pontos), imprime `usage:` mesmo ao aplicar a faixa e responde `Command not recognised.` em `info`/`version`/`SN`. O modelo e o firmware são reconhecidos pelo fingerprint do protocolo (help sem `scan`, `sweep` com 101 pontos), mesmo quando o nome USB é genérico; o firmware aparece como `original (sem comando version)`. Antes de cada varredura e coleta de calibração o programa pausa a varredura contínua, força uma varredura nova, espera a atualização dos dados e retoma. Use 101 pontos nas varreduras e na calibração.
+- **NanoVNA-F original**: suporte implementado e testado em simulador fiel ao protocolo; há também relato real do firmware 1.0.2 by BH5HNU (projeto flyoob). Existem duas variantes de console:
+  - **Console antigo**: não tem `info`, `version`, `scan`, `vbat` nem cartão SD; `help` lista comandos (inclui `pause`, `resume`, `sweep`, `data`, `cal`, sem `scan`), usa **101 pontos fixos**, `sweep início fim` (sem quantidade de pontos), imprime `usage:` mesmo ao aplicar a faixa e responde `Command not recognised.` em `info`/`version`/`SN`. O modelo e o firmware são reconhecidos pelo fingerprint do protocolo, mesmo com nome USB genérico; o firmware aparece como `original (sem comando version)`.
+  - **Firmware 1.0.2 (BH5HNU/flyoob)**: `info` responde `NanoVNA Shell`; `version` informa `NanoVNA-F ... Firmware 1.0.2`; `help` inclui `scan`, `pause`, `resume`, `sweep`; `sweep` aceita início, fim e pontos. O programa lê modelo e firmware do `version`, limita o F original a **101 pontos** e pausa a varredura contínua antes de coletar cada padrão e ao consultar `cal`, com tempo de espera maior, para o comando de calibração não expirar. Use 101 pontos nas varreduras e na calibração.
+  - Em ambas as variantes, antes de cada varredura/coleta o programa força uma varredura nova, espera a atualização dos dados e retoma a varredura ao final.
 - **Não suportados:** modelos que usam protocolo binário, como **NanoVNA V2, V2 Plus, V2 Plus4, V2 Plus4 Pro, S-A-A-2/SAA-2N, LiteVNA e VNA6000**. Nesses modelos o programa mostra uma mensagem explicativa ao tentar conectar.
 - Comunicação por USB serial (por exemplo, `COM5`). O campo de porta aceita qualquer porta `COM1` a `COM256` digitada manualmente, mesmo que a lista do Windows mostre uma porta antiga como `COM3`.
 - Também inclui um **simulador** interno para testes sem aparelho (`--sim`).
@@ -41,6 +44,8 @@ Clones com console de texto podem funcionar se responderem aos mesmos comandos; 
 ## Instalação e execução
 
 ### Instalador pronto
+
+O instalador Windows usa o formato em pasta (`--onedir`), sem extração para a pasta Temp do Windows. Isso evita o erro `Failed to load Python DLL ... python313.dll` causado por antivírus ou bloqueio da pasta temporária. Também há o pacote portátil em ZIP: extraia a pasta e execute `VNA Acessivel.exe` dentro dela (não mova apenas o EXE).
 
 O instalador fica em `dist\VNA-Acessivel-Setup-0.3.5.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
 

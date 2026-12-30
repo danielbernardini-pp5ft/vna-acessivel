@@ -2,7 +2,7 @@ Unicode true
 
 !define APP_NAME "VNA Acessível"
 !define APP_EXE "VNA Acessivel.exe"
-!define APP_VERSION "0.3.7"
+!define APP_VERSION "0.3.8"
 !define APP_PUBLISHER "Daniel Picoloto Bernardini"
 !define APP_ID "VNAAcessivel"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
@@ -14,7 +14,7 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-VIProductVersion "0.3.7.0"
+VIProductVersion "0.3.8.0"
 VIAddVersionKey /LANG=0 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=0 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=0 "CompanyName" "${APP_PUBLISHER}"
@@ -39,7 +39,9 @@ VIAddVersionKey /LANG=0 "FileVersion" "${APP_VERSION}"
 Section "VNA Acessível" SecMain
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "..\dist\${APP_EXE}"
+  ; Pacote em pasta (PyInstaller --onedir): evita extração em Temp e o erro
+  ; "Failed to load Python DLL" causado por antivírus/bloqueio da pasta temporária.
+  File /r "..\dist\VNA Acessivel\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateShortCut "$SMPROGRAMS\VNA Acessivel.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
@@ -59,8 +61,7 @@ Section "Uninstall"
   SetShellVarContext current
   Delete "$DESKTOP\VNA Acessivel.lnk"
   Delete "$SMPROGRAMS\VNA Acessivel.lnk"
-  Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
+  RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

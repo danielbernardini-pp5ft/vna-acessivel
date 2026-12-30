@@ -26,7 +26,7 @@ from ..domain.models import (
 
 PROMPT = b"ch>"
 DEFAULT_TIMEOUT = 3.0
-CAL_TIMEOUT = 10.0
+CAL_TIMEOUT = 15.0
 FIXED_SWEEP_WAIT_S = 1.5
 MAX_SD_FILE_BYTES = 32 * 1024 * 1024
 
@@ -66,6 +66,7 @@ class NanoVNAH4(Device):
         self._info = DeviceInfo()
         self._capabilities = DeviceCapabilities()
         self._connected = False
+        self._sweep_paused_for_cal = False
         self._lock = threading.RLock()
 
     @property
@@ -92,6 +93,7 @@ class NanoVNAH4(Device):
 
     def disconnect(self) -> None:
         self._connected = False
+        self._sweep_paused_for_cal = False
         try:
             self.transport.close()
         except Exception:
@@ -159,15 +161,22 @@ class NanoVNAH4(Device):
             "nanovna" in fallback_model.lower() or "vna" in fallback_model.lower()
         ):
             fallback_model = None
-        model = self._parse_model(info_text) or fallback_model or "desconhecido"
+        info_model = self._parse_model(info_text)
+        version_model = self._parse_model(version_text)
+        if info_model and info_model.lower() != "nanovna":
+            model = info_model
+        elif version_model:
+            # O firmware 1.0.2 do NanoVNA-F responde info="NanoVNA Shell" e
+            # informa o modelo e a versão reais na resposta de version.
+            model = version_model
+        else:
+            model = info_model or fallback_model or "desconhecido"
         fixed_101 = self._is_fixed_101_console(
             info_text, help_text, current_sweep, model
         )
         if fixed_101 and "nanovna" not in model.lower():
             model = "NanoVNA-F"
-        firmware = self._first_line(version_text) or (
-            "original (sem comando version)" if fixed_101 else "desconhecido"
-        )
+        firmware = self._parse_firmware(version_text, fixed_101)
         self._info = DeviceInfo(
             model=model,
             firmware=firmware,
@@ -229,9 +238,62 @@ class NanoVNAH4(Device):
             progress(f"Varredura concluída com {len(points)} pontos.")
         return points
 
+    def _should_manage_sweep_for_cal(self) -> bool:
+        caps = self._capabilities
+        if (
+            caps.min_points == 101
+            and caps.max_points == 101
+            and not caps.supports_sweep_points
+        ):
+            return True
+        help_lower = (self._info.help_text or "").lower()
+        return bool(
+            self._is_original_f_model(self._info.model)
+            and re.search(r"\bpause\b", help_lower)
+            and re.search(r"\bresume\b", help_lower)
+            and re.search(r"\bsweep\b", help_lower)
+        )
+
+    def _resume_sweep_after_cal(self) -> None:
+        if not self._sweep_paused_for_cal:
+            return
+        try:
+            self._command("resume")
+        except Exception:
+            pass
+        self._sweep_paused_for_cal = False
+
     @_serialized
     def read_cal_status(self) -> str:
-        return self._command("cal")
+        if not self._should_manage_sweep_for_cal():
+            return self._command("cal")
+        if not self._sweep_paused_for_cal:
+            try:
+                self._command("pause")
+                self._sweep_paused_for_cal = True
+            except Exception:
+                pass
+        last_error: DeviceError | None = None
+        try:
+            # O firmware 1.0.2 do NanoVNA-F pode demorar a responder ao estado
+            # da calibração enquanto a varredura contínua está ativa.
+            for attempt in range(2):
+                try:
+                    return self._command(
+                        "cal", max(self.default_timeout, CAL_TIMEOUT)
+                    )
+                except DeviceError as exc:
+                    last_error = exc
+                    message = str(exc).lower()
+                    if "tempo esgotado" not in message and "timeout" not in message:
+                        raise
+                    if attempt == 0:
+                        time.sleep(0.5)
+            if last_error is not None:
+                raise last_error
+            return ""
+        finally:
+            self._resume_sweep_after_cal()
 
     @_serialized
     def read_battery_status(self) -> BatteryStatus:
@@ -412,7 +474,7 @@ class NanoVNAH4(Device):
     @_serialized
     def cal_reset(self) -> str:
         """Redefine o estado atual de calibração."""
-        return self._command("cal reset")
+        return self._command("cal reset", max(self.default_timeout, CAL_TIMEOUT))
 
     @_serialized
     def cal_open(self) -> str:
@@ -613,38 +675,61 @@ class NanoVNAH4(Device):
         """Força uma varredura nova antes de coletar um padrão no NanoVNA-F."""
         try:
             self._command("pause")
+            self._sweep_paused_for_cal = True
         except Exception:
-            pass
+            self._sweep_paused_for_cal = False
         try:
             triplet = self._parse_sweep_triplet(self._command("sweep"))
         except Exception:
             triplet = None
         if triplet is not None and triplet[0] < triplet[1]:
-            start, stop = triplet[0], triplet[1]
+            start, stop, points = triplet
             toggle = self._temporary_start(start, stop)
-            if toggle is not None:
+            if self._capabilities.supports_sweep_points:
+                if toggle is not None:
+                    try:
+                        self._command(f"sweep {toggle} {stop} {points}")
+                    except Exception:
+                        pass
                 try:
-                    self._command(f"sweep {toggle} {stop}")
+                    self._command(f"sweep {start} {stop} {points}")
                 except Exception:
                     pass
-            try:
-                self._command(f"sweep {start} {stop}")
-            except Exception:
-                pass
+            else:
+                if toggle is not None:
+                    try:
+                        self._command(f"sweep {toggle} {stop}")
+                    except Exception:
+                        pass
+                try:
+                    self._command(f"sweep {start} {stop}")
+                except Exception:
+                    pass
         try:
             self._command("resume")
+            self._sweep_paused_for_cal = False
         except Exception:
             pass
         self._wait_fixed_sweep(None)
+        # Deixa a varredura pausada durante a coleta/consulta de calibração.
+        # No firmware 1.0.2 do NanoVNA-F a varredura contínua faz o comando
+        # cal expirar por disputa de tempo; pausada, ele responde na hora.
+        try:
+            self._command("pause")
+            self._sweep_paused_for_cal = True
+        except Exception:
+            self._sweep_paused_for_cal = False
 
     def _fixed_cal_command(self, command: str) -> str:
-        if (
-            self._capabilities.min_points == 101
-            and self._capabilities.max_points == 101
-            and not self._capabilities.supports_sweep_points
-        ):
+        manage_sweep = self._should_manage_sweep_for_cal()
+        if manage_sweep:
             self._refresh_fixed_sweep_for_collect()
-        return self._command(command, max(self.default_timeout, CAL_TIMEOUT))
+        try:
+            return self._command(command, max(self.default_timeout, CAL_TIMEOUT))
+        except Exception:
+            if manage_sweep:
+                self._resume_sweep_after_cal()
+            raise
 
     @staticmethod
     def _temporary_start(start: int, stop: int) -> int | None:
@@ -813,11 +898,7 @@ class NanoVNAH4(Device):
         sweep_triplet = self._parse_sweep_triplet(current_sweep)
         has_info_text = bool(info_text.strip())
         has_help_text = bool(help_text.strip())
-        is_original_f = bool(
-            re.search(r"nanovna[-_ ]?f($|\s|virtual|_|\.)", model_lower)
-        ) and not bool(
-            re.search(r"(^|[^a-z0-9])(v2|v3|f2|f3|plus)([^a-z0-9]|$)", model_lower)
-        )
+        is_original_f = self._is_original_f_model(model)
         min_frequency, max_frequency = self._parse_frequency_range(info_text)
         supports_scan = bool(re.search(r"\bscan\b", help_text))
         supports_cal = bool(re.search(r"\bcal\b", help_text))
@@ -848,6 +929,14 @@ class NanoVNAH4(Device):
                     "Faixa típica do NanoVNA-F original: 50 kHz a 1 GHz ou 1,5 GHz conforme o firmware; "
                     "o firmware não informa a faixa e o app não bloqueia frequências."
                 )
+        elif is_original_f:
+            # Firmware 1.0.2 do NanoVNA-F: tem scan e sweep com pontos, mas o
+            # limite de pontos do F original é 101.
+            max_points = 101
+            notes.append(
+                "NanoVNA-F original: limite de 101 pontos por varredura; "
+                "a varredura contínua é pausada durante a calibração."
+            )
         elif not has_help_text and (has_nanovna_model or sweep_triplet is not None):
             # Console textual sem help: cal e data 1 existem nos firmwares NanoVNA.
             supports_cal = True
@@ -910,6 +999,31 @@ class NanoVNAH4(Device):
         return "" if all_errors else raw.strip()
 
     @staticmethod
+    def _is_original_f_model(model: str) -> bool:
+        model_lower = (model or "").lower()
+        return bool(
+            re.search(r"nanovna[-_ ]?f($|\s|virtual|_|\.)", model_lower)
+        ) and not bool(
+            re.search(r"(^|[^a-z0-9])(v2|v3|f2|f3|plus)([^a-z0-9]|$)", model_lower)
+        )
+
+    @staticmethod
+    def _parse_firmware(version_text: str, fixed_101: bool = False) -> str:
+        text = (version_text or "").strip()
+        if text:
+            for pattern in (
+                r"Firmware\s+([^\s,;]+)",
+                r"Version\s*[:=]\s*([^\s,;]+)",
+            ):
+                match = re.search(pattern, text, re.IGNORECASE)
+                if match:
+                    return match.group(1).strip()
+            line = text.splitlines()[0].strip().lstrip(":").strip()
+            if line:
+                return line
+        return "original (sem comando version)" if fixed_101 else "desconhecido"
+
+    @staticmethod
     def _is_fixed_101_console(
         info_text: str,
         help_text: str,
@@ -918,12 +1032,7 @@ class NanoVNAH4(Device):
     ) -> bool:
         if re.search(r"\bscan\b", help_text):
             return False
-        model_lower = model.lower()
-        is_original_f = bool(
-            re.search(r"nanovna[-_ ]?f($|\s|virtual|_|\.)", model_lower)
-        ) and not bool(
-            re.search(r"(^|[^a-z0-9])(v2|v3|f2|f3|plus)([^a-z0-9]|$)", model_lower)
-        )
+        is_original_f = NanoVNAH4._is_original_f_model(model)
         if is_original_f:
             return True
         # O firmware original imprime a lista de comandos em help (pause,

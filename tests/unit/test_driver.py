@@ -296,6 +296,145 @@ def test_original_nanovna_f_full_two_port_calibration_flags():
     assert driver.read_cal_status() == "load isoln Es Er Et cal'ed"
 
 
+NANO_VNA_F_V102_INFO = "NanoVNA Shell"
+NANO_VNA_F_V102_VERSION = (
+    ':      NanoVNA-F 4.3" HW2.3 HW3.1 Version:    Firmware 1.0.2 by BH5HNU '
+    "Build time: May 22 2021 - 18:14:12 CST Project:    https://github.com/flyoob/NanoVNA-F"
+)
+NANO_VNA_F_V102_HELP = (
+    "Commands: scan scan_bin data frequencies freq sweep power offset bandwidth "
+    "saveconfig clearconfig test touchcal touchtest pause resume cal save recall "
+    "trace marker edelay capture vbat reset vbat_offset transform threshold help info version"
+)
+
+
+class NanoVnaFV102Transport(FakeTransport):
+    """NanoVNA-F com firmware 1.0.2 by BH5HNU (relatório real da issue #4)."""
+
+    def __init__(self, fallback_model: str = "USB Serial Device (COM5)"):
+        super().__init__(model="NanoVNA-F")
+        self.capabilities_hint = None
+        self.fallback_model = fallback_model
+        self._sweep = (143000, 149000, 301)
+        self._cal_flags: set[str] = set()
+        self.paused = False
+
+    def write(self, data: bytes) -> None:
+        if not self._open:
+            raise TransportError("Equipamento desconectado.")
+        command = data.decode("ascii", errors="replace").strip()
+        if not command:
+            self._pending = b"ch> "
+            return
+        self.calls.append(command)
+        response = self._respond(command)
+        self._pending = (response + "\r\nch> ").encode("ascii")
+
+    def _respond(self, command: str) -> str:
+        if command == "info":
+            return NANO_VNA_F_V102_INFO
+        if command == "version":
+            return NANO_VNA_F_V102_VERSION
+        if command == "help":
+            return NANO_VNA_F_V102_HELP
+        if command == "SN":
+            return "SN?"
+        if command == "sweep":
+            return "%d %d %d" % self._sweep
+        if command.startswith("sweep "):
+            parts = command.split()
+            if len(parts) >= 4:
+                self._sweep = (int(parts[1]), int(parts[2]), int(parts[3]))
+            elif len(parts) >= 3:
+                self._sweep = (int(parts[1]), int(parts[2]), self._sweep[2])
+            return ""
+        if command == "pause":
+            self.paused = True
+            return ""
+        if command == "resume":
+            self.paused = False
+            return ""
+        if command == "cal":
+            order = (
+                ("load", "load"),
+                ("open", "open"),
+                ("short", "short"),
+                ("thru", "thru"),
+                ("isoln", "isoln"),
+                ("es", "Es"),
+                ("er", "Er"),
+                ("et", "Et"),
+                ("caled", "cal'ed"),
+            )
+            return " ".join(label for key, label in order if key in self._cal_flags)
+        if command.startswith("cal "):
+            sub = command.split()[1]
+            if sub in ("open", "short", "load", "thru", "isoln"):
+                self._cal_flags.add(sub)
+            elif sub == "done":
+                if "open" in self._cal_flags and "short" in self._cal_flags:
+                    self._cal_flags.discard("open")
+                    self._cal_flags.discard("short")
+                    self._cal_flags.update(("es", "er"))
+                if "thru" in self._cal_flags:
+                    self._cal_flags.discard("thru")
+                    self._cal_flags.add("et")
+                self._cal_flags.add("caled")
+            elif sub == "reset":
+                self._cal_flags.clear()
+            elif sub == "on":
+                self._cal_flags.add("caled")
+            elif sub == "off":
+                self._cal_flags.discard("caled")
+            return ""
+        if command == "vbat":
+            return "4192 mV"
+        return "Command not recognised."
+
+
+def test_connect_nanovna_f_firmware_102_from_real_report():
+    transport = NanoVnaFV102Transport()
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    info = driver.connect()
+    assert info.model == "NanoVNA-F"
+    assert info.firmware == "1.0.2"
+    assert info.identified
+    caps = driver.capabilities
+    assert caps.supports_scan
+    assert caps.supports_sweep_points
+    assert caps.supports_cal_status
+    assert caps.max_points == 101
+    assert caps.min_points == 2
+    assert driver.read_cal_status() == ""
+
+
+def test_calibration_on_nanovna_f_firmware_102_pauses_sweep():
+    transport = NanoVnaFV102Transport()
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    driver.connect()
+    driver.apply_sweep_config(SweepConfig(136_000_000, 174_000_000, 101))
+    driver.cal_reset()
+    assert driver.read_cal_status() == ""
+    transport.calls.clear()
+    driver.cal_open()
+    assert transport.calls[-1] == "cal open"
+    assert "pause" in transport.calls
+    assert transport.calls[-2] == "pause"
+    assert driver.read_cal_status() == "open"
+    assert transport.calls[-1] == "resume"
+    assert not transport.paused
+    driver.cal_short()
+    assert driver.read_cal_status() == "open short"
+    driver.cal_load()
+    assert driver.read_cal_status() == "load open short"
+    driver.cal_done()
+    status = driver.read_cal_status()
+    assert "cal'ed" in status
+    assert not transport.paused
+    assert "pause" in transport.calls
+    assert "resume" in transport.calls
+
+
 def test_scan_rejects_incomplete_data():
     transport, driver, _ = connected_driver(
         error_commands={"scan": "Command not recognised.", "data 0": "erro"}

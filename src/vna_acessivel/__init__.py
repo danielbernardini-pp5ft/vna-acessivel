@@ -1,3 +1,3 @@
-__version__ = "0.3.7"
+__version__ = "0.3.8"
 APP_VERSION = __version__
 APP_NAME = "VNA Acessível"
