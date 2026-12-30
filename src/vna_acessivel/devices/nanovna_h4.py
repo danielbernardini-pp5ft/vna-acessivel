@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import re
 import threading
+import time
 
 from .base import (
     Device,
@@ -26,6 +27,7 @@ from ..domain.models import (
 PROMPT = b"ch>"
 DEFAULT_TIMEOUT = 3.0
 CAL_TIMEOUT = 10.0
+FIXED_SWEEP_WAIT_S = 1.5
 MAX_SD_FILE_BYTES = 32 * 1024 * 1024
 
 _MULTIPLIERS = {
@@ -50,9 +52,15 @@ def _serialized(method):
 class NanoVNAH4(Device):
     name = "NanoVNA-H4"
 
-    def __init__(self, transport: Transport, default_timeout: float = DEFAULT_TIMEOUT):
+    def __init__(
+        self,
+        transport: Transport,
+        default_timeout: float = DEFAULT_TIMEOUT,
+        fixed_sweep_wait_s: float = FIXED_SWEEP_WAIT_S,
+    ):
         self.transport = transport
         self.default_timeout = default_timeout
+        self.fixed_sweep_wait_s = fixed_sweep_wait_s
         self._info = DeviceInfo()
         self._capabilities = DeviceCapabilities()
         self._connected = False
@@ -90,7 +98,9 @@ class NanoVNAH4(Device):
     @_serialized
     def identify(self) -> DeviceInfo:
         try:
-            info_text = self._command("info")
+            # O NanoVNA-F original responde "Command not recognised." aos
+            # comandos que não existem. Essas respostas não são dados do aparelho.
+            info_text = self._clean_probe_text(self._command("info"))
         except DeviceError as exc:
             raise DeviceError(
                 "O equipamento não respondeu ao comando de identificação. "
@@ -100,11 +110,11 @@ class NanoVNAH4(Device):
                 f"suportados. Detalhe: {exc}"
             ) from exc
         try:
-            version_text = self._command("version")
+            version_text = self._clean_probe_text(self._command("version"))
         except (DeviceError, TransportError):
             version_text = ""
         try:
-            help_text = self._command("help")
+            help_text = self._clean_probe_text(self._command("help"))
         except (DeviceError, TransportError):
             help_text = ""
         current_sweep = ""
@@ -113,10 +123,8 @@ class NanoVNAH4(Device):
         except (DeviceError, TransportError):
             current_sweep = ""
         try:
-            serial_number = self._command("SN")
+            serial_number = self._clean_probe_text(self._command("SN"))
         except (DeviceError, TransportError):
-            serial_number = ""
-        if "not recognised" in serial_number.lower():
             serial_number = ""
 
         identified = bool(
@@ -140,7 +148,15 @@ class NanoVNAH4(Device):
         fallback_model = self._clean_model_name(
             getattr(self.transport, "fallback_model", None)
         )
+        if fallback_model and not (
+            "nanovna" in fallback_model.lower() or "vna" in fallback_model.lower()
+        ):
+            fallback_model = None
         model = self._parse_model(info_text) or fallback_model or "desconhecido"
+        if self._is_fixed_101_console(
+            info_text, help_text, current_sweep, model
+        ) and "nanovna" not in model.lower():
+            model = "NanoVNA-F"
         firmware = self._first_line(version_text) or "desconhecido"
         self._info = DeviceInfo(
             model=model,
@@ -391,27 +407,27 @@ class NanoVNAH4(Device):
     @_serialized
     def cal_open(self) -> str:
         """Coleta o padrão OPEN (S11, Porta 1)."""
-        return self._command("cal open", max(self.default_timeout, CAL_TIMEOUT))
+        return self._fixed_cal_command("cal open")
 
     @_serialized
     def cal_short(self) -> str:
         """Coleta o padrão SHORT (S11, Porta 1)."""
-        return self._command("cal short", max(self.default_timeout, CAL_TIMEOUT))
+        return self._fixed_cal_command("cal short")
 
     @_serialized
     def cal_load(self) -> str:
         """Coleta o padrão LOAD de 50 ohms (S11, Porta 1)."""
-        return self._command("cal load", max(self.default_timeout, CAL_TIMEOUT))
+        return self._fixed_cal_command("cal load")
 
     @_serialized
     def cal_thru(self) -> str:
         """Coleta o padrão THRU (S21, Porta 1-Porta 2)."""
-        return self._command("cal thru", max(self.default_timeout, CAL_TIMEOUT))
+        return self._fixed_cal_command("cal thru")
 
     @_serialized
     def cal_isolation(self) -> str:
         """Coleta o padrão ISOLN/ISOLATION (S21, carga na Porta 2)."""
-        return self._command("cal isoln", max(self.default_timeout, CAL_TIMEOUT))
+        return self._fixed_cal_command("cal isoln")
 
     @_serialized
     def cal_done(self) -> str:
@@ -452,8 +468,10 @@ class NanoVNAH4(Device):
             return self._command(
                 f"sweep {config.start_hz} {config.stop_hz} {config.points}"
             )
-        # NanoVNA-F original: sweep aceita só início e fim; usa 101 pontos fixos.
-        return self._command(f"sweep {config.start_hz} {config.stop_hz}")
+        # NanoVNA-F original: sweep aceita só início e fim, usa 101 pontos
+        # fixos e imprime usage depois de aplicar a faixa. Esse texto não é erro.
+        response = self._command(f"sweep {config.start_hz} {config.stop_hz}")
+        return "" if _looks_like_error_response(response) else response
 
     @_serialized
     def diagnostic_command(self, command: str, timeout: float | None = None) -> str:
@@ -535,31 +553,111 @@ class NanoVNAH4(Device):
     def _sweep_and_data(
         self, config: SweepConfig, cancel: threading.Event | None
     ) -> list[SweepPoint]:
-        with_points = self._capabilities.supports_sweep_points
+        if not self._capabilities.supports_sweep_points:
+            return self._fixed_sweep_and_data(config, cancel)
         timeout = max(3.0, config.points * 0.02)
-        if with_points:
-            sweep_response = self._command(
-                f"sweep {config.start_hz} {config.stop_hz} {config.points}"
-            ).strip()
-            self._check_cancel(cancel)
-            if _looks_like_error_response(sweep_response):
-                # Firmwares fixos (como o NanoVNA-F original) usam dois argumentos.
-                self._command(f"sweep {config.start_hz} {config.stop_hz}")
-                self._check_cancel(cancel)
-        else:
+        sweep_response = self._command(
+            f"sweep {config.start_hz} {config.stop_hz} {config.points}"
+        ).strip()
+        self._check_cancel(cancel)
+        if _looks_like_error_response(sweep_response):
+            # Firmwares fixos (como o NanoVNA-F original) usam dois argumentos.
             self._command(f"sweep {config.start_hz} {config.stop_hz}")
             self._check_cancel(cancel)
         frequencies = self._read_frequencies(timeout)
-        if with_points and len(frequencies) != config.points:
+        if len(frequencies) != config.points:
             # Alguns firmwares ignoram a quantidade de pontos; tenta sem ela.
             self._command(f"sweep {config.start_hz} {config.stop_hz}")
             self._check_cancel(cancel)
             retry = self._read_frequencies(max(timeout, len(frequencies) * 0.02))
             if len(retry) == config.points or len(frequencies) != config.points:
                 frequencies = retry
-        data_response = self._command(
-            "data 0", max(3.0, len(frequencies) * 0.02)
-        )
+        gammas = self._read_gamma_data(max(3.0, len(frequencies) * 0.02))
+        return self._finish_points(config, frequencies, gammas, cancel)
+
+    def _fixed_sweep_and_data(
+        self, config: SweepConfig, cancel: threading.Event | None
+    ) -> list[SweepPoint]:
+        """Varredura do NanoVNA-F original com varredura contínua em segundo plano."""
+        try:
+            self._command("pause")
+            toggle = self._temporary_start(config.start_hz, config.stop_hz)
+            if toggle is not None:
+                self._command(f"sweep {toggle} {config.stop_hz}")
+            self._command(f"sweep {config.start_hz} {config.stop_hz}")
+            self._command("resume")
+            self._wait_fixed_sweep(cancel)
+            self._command("pause")
+            frequencies = self._read_frequencies(max(5.0, config.points * 0.02))
+            self._check_cancel(cancel)
+            gammas = self._read_gamma_data(max(5.0, len(frequencies) * 0.02))
+            self._check_cancel(cancel)
+            return self._finish_points(config, frequencies, gammas, cancel)
+        finally:
+            try:
+                self._command("resume")
+            except Exception:
+                pass
+
+    def _refresh_fixed_sweep_for_collect(self) -> None:
+        """Força uma varredura nova antes de coletar um padrão no NanoVNA-F."""
+        try:
+            self._command("pause")
+        except Exception:
+            pass
+        try:
+            triplet = self._parse_sweep_triplet(self._command("sweep"))
+        except Exception:
+            triplet = None
+        if triplet is not None and triplet[0] < triplet[1]:
+            start, stop = triplet[0], triplet[1]
+            toggle = self._temporary_start(start, stop)
+            if toggle is not None:
+                try:
+                    self._command(f"sweep {toggle} {stop}")
+                except Exception:
+                    pass
+            try:
+                self._command(f"sweep {start} {stop}")
+            except Exception:
+                pass
+        try:
+            self._command("resume")
+        except Exception:
+            pass
+        self._wait_fixed_sweep(None)
+
+    def _fixed_cal_command(self, command: str) -> str:
+        if (
+            self._capabilities.min_points == 101
+            and self._capabilities.max_points == 101
+            and not self._capabilities.supports_sweep_points
+        ):
+            self._refresh_fixed_sweep_for_collect()
+        return self._command(command, max(self.default_timeout, CAL_TIMEOUT))
+
+    @staticmethod
+    def _temporary_start(start: int, stop: int) -> int | None:
+        if start + 1 < stop:
+            return start + 1
+        if start > 50_000:
+            return start - 1
+        return None
+
+    def _wait_fixed_sweep(self, cancel: threading.Event | None) -> None:
+        if self.fixed_sweep_wait_s <= 0:
+            return
+        deadline = time.monotonic() + self.fixed_sweep_wait_s
+        while True:
+            self._check_cancel(cancel)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(remaining, 0.05))
+        self._check_cancel(cancel)
+
+    def _read_gamma_data(self, timeout: float) -> list[complex]:
+        data_response = self._command("data 0", timeout)
         gammas: list[complex] = []
         for line in data_response.splitlines():
             stripped = line.strip()
@@ -576,6 +674,15 @@ class NanoVNAH4(Device):
                 raise DeviceError(
                     f"Resposta de dados inválida: {stripped}"
                 ) from exc
+        return gammas
+
+    def _finish_points(
+        self,
+        config: SweepConfig,
+        frequencies: list[int],
+        gammas: list[complex],
+        cancel: threading.Event | None,
+    ) -> list[SweepPoint]:
         self._check_cancel(cancel)
         if len(frequencies) != config.points:
             extra = ""
@@ -696,12 +803,8 @@ class NanoVNAH4(Device):
         min_points = 2
         max_points = None
         validated = False
-        fixed_101 = (is_original_f and not supports_scan) or (
-            not supports_scan
-            and not has_info_text
-            and not has_help_text
-            and sweep_triplet is not None
-            and sweep_triplet[2] == 101
+        fixed_101 = self._is_fixed_101_console(
+            info_text, help_text, current_sweep, model
         )
         if fixed_101:
             min_points = 101
@@ -713,9 +816,9 @@ class NanoVNAH4(Device):
                 "Equipamento de console com 101 pontos fixos (NanoVNA-F original): "
                 "usa sweep com início e fim, sem comando scan, e lê S21 por data 1."
             )
-            if is_original_f:
+            if is_original_f or "nanovna" in model_lower:
                 notes.append(
-                    "Faixa típica do NanoVNA-F original: 50 kHz a 1,5 GHz; "
+                    "Faixa típica do NanoVNA-F original: 50 kHz a 1 GHz ou 1,5 GHz conforme o firmware; "
                     "o firmware não informa a faixa e o app não bloqueia frequências."
                 )
         elif not has_help_text and (has_nanovna_model or sweep_triplet is not None):
@@ -760,6 +863,48 @@ class NanoVNAH4(Device):
             supports_sd_card=supports_sd,
             validated=validated,
             notes=tuple(notes),
+        )
+
+    @staticmethod
+    def _clean_probe_text(raw: str) -> str:
+        """Remove respostas de comando não reconhecido usadas como sonda."""
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        if not lines:
+            return ""
+        all_errors = all(
+            lower.startswith("usage")
+            or "not recognised" in lower
+            or "not recognized" in lower
+            or "unknown command" in lower
+            or "incorrect command parameter" in lower
+            or lower.startswith("error")
+            for lower in (line.lower() for line in lines)
+        )
+        return "" if all_errors else raw.strip()
+
+    @staticmethod
+    def _is_fixed_101_console(
+        info_text: str,
+        help_text: str,
+        current_sweep: str,
+        model: str,
+    ) -> bool:
+        if re.search(r"\bscan\b", help_text):
+            return False
+        model_lower = model.lower()
+        is_original_f = bool(
+            re.search(r"nanovna[-_ ]?f($|\s|virtual|_|\.)", model_lower)
+        ) and not bool(
+            re.search(r"(^|[^a-z0-9])(v2|v3|f2|f3|plus)([^a-z0-9]|$)", model_lower)
+        )
+        if is_original_f:
+            return True
+        triplet = NanoVNAH4._parse_sweep_triplet(current_sweep)
+        return (
+            not help_text.strip()
+            and not info_text.strip()
+            and triplet is not None
+            and triplet[2] == 101
         )
 
     @staticmethod

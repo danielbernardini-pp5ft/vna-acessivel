@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -64,14 +65,23 @@ def test_scan_falls_back_to_sweep_and_data():
 
 
 class NanoVnaFOriginalTransport(FakeTransport):
-    """Simula o console do NanoVNA-F original: sem info/help/scan e 101 pontos."""
+    """Console do NanoVNA-F original conforme o firmware flyoob.
 
-    def __init__(self):
+    info/version/SN respondem "Command not recognised.", help não imprime nada,
+    sweep imprime usage ao aplicar a faixa e os dados só ficam novos depois que
+    a varredura em segundo plano termina.
+    """
+
+    def __init__(self, fallback_model: str = "NanoVNA-F Virtual COMPort"):
         super().__init__(model="NanoVNA-F")
         self.capabilities_hint = None
-        self.fallback_model = "NanoVNA-F Virtual COMPort"
-        self._sweep = (50_000, 1_500_000_000, 101)
-        self._last_frequencies = []
+        self.fallback_model = fallback_model
+        self._sweep = (50_000, 1_000_000_000, 101)
+        self._measured = (50_000, 1_000_000_000)
+        self._pending_range = self._measured
+        self._sweep_started = 0.0
+        self._cal_flags: set[str] = set()
+        self.last_cal_fresh: bool | None = None
 
     def write(self, data: bytes) -> None:
         if not self._open:
@@ -85,43 +95,98 @@ class NanoVnaFOriginalTransport(FakeTransport):
         # O NanoVNA-F original ecoa o comando antes da resposta.
         self._pending = (command + "\r\n" + response + "\r\nch>").encode("ascii")
 
+    def _fresh_range(self) -> tuple[int, int]:
+        if time.monotonic() - self._sweep_started >= 0.005:
+            self._measured = self._pending_range
+        return self._measured
+
     def _respond(self, command: str) -> str:
+        if command in ("info", "version", "SN"):
+            return "Command not recognised."
+        if command == "help":
+            return ""
         if command == "sweep":
             start, stop, _ = self._sweep
             return f"{start} {stop} 101"
         if command.startswith("sweep "):
             parts = command.split()
-            if len(parts) == 3:
+            if len(parts) >= 3:
                 self._sweep = (int(parts[1]), int(parts[2]), 101)
-                return ""
-            return "usage: sweep {start} {stop}"
+                self._pending_range = (self._sweep[0], self._sweep[1])
+                self._sweep_started = time.monotonic()
+            return "usage: sweep {start(Hz)} [stop(Hz)]"
+        if command == "pause":
+            return ""
+        if command == "resume":
+            self._pending_range = (self._sweep[0], self._sweep[1])
+            self._sweep_started = time.monotonic()
+            return ""
         if command == "frequencies":
-            self._last_frequencies = self._frequencies(*self._sweep)
-            return "\r\n".join(str(f) for f in self._last_frequencies)
-        if command == "data 0":
-            return "\r\n".join(
-                f"{synthetic_s11(f).real:.6f} {synthetic_s11(f).imag:.6f}"
-                for f in self._last_frequencies
-            )
-        if command == "data 1":
+            frequencies = self._frequencies(self._sweep[0], self._sweep[1], 101)
+            return "\r\n".join(str(f) for f in frequencies)
+        if command in ("data 0", "data 1"):
+            start, stop = self._fresh_range()
+            frequencies = self._frequencies(start, stop, 101)
+            if command == "data 0":
+                return "\r\n".join(
+                    f"{synthetic_s11(f).real:.6f} {synthetic_s11(f).imag:.6f}"
+                    for f in frequencies
+                )
             return "\r\n".join(
                 f"{synthetic_s21(f).real:.6f} {synthetic_s21(f).imag:.6f}"
-                for f in self._last_frequencies
+                for f in frequencies
             )
         if command == "cal":
-            return "load open short thru isoln Es Er Et cal'ed"
+            order = (
+                ("load", "load"),
+                ("open", "open"),
+                ("short", "short"),
+                ("thru", "thru"),
+                ("isoln", "isoln"),
+                ("es", "Es"),
+                ("er", "Er"),
+                ("et", "Et"),
+                ("caled", "cal'ed"),
+            )
+            return " ".join(label for key, label in order if key in self._cal_flags)
         if command.startswith("cal "):
+            sub = command.split()[1]
+            if sub in ("open", "short", "load", "thru", "isoln"):
+                self._fresh_range()
+                self.last_cal_fresh = (
+                    time.monotonic() - self._sweep_started >= 0.005
+                )
+                self._cal_flags.add(sub)
+            elif sub == "done":
+                if "open" in self._cal_flags and "short" in self._cal_flags:
+                    self._cal_flags.discard("open")
+                    self._cal_flags.discard("short")
+                    self._cal_flags.update(("es", "er"))
+                if "thru" in self._cal_flags:
+                    self._cal_flags.discard("thru")
+                    self._cal_flags.add("et")
+                self._cal_flags.add("caled")
+            elif sub == "reset":
+                self._cal_flags.clear()
+            elif sub == "on":
+                self._cal_flags.add("caled")
+            elif sub == "off":
+                self._cal_flags.discard("caled")
             return ""
-        return ""
+        if command.startswith("save ") or command.startswith("recall "):
+            return ""
+        return "Command not recognised."
 
 
 def test_connect_and_scan_original_nanovna_f():
     transport = NanoVnaFOriginalTransport()
-    driver = NanoVNAH4(transport)
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
     info = driver.connect()
     assert info.model == "NanoVNA-F"
     assert info.firmware == "desconhecido"
     assert info.serial == ""
+    assert info.info_text == ""
+    assert info.help_text == ""
     assert info.identified
     caps = driver.capabilities
     assert not caps.supports_scan
@@ -137,20 +202,85 @@ def test_connect_and_scan_original_nanovna_f():
     assert len(points) == 101
     assert points[0].frequency_hz == 87_500_000
     assert points[-1].frequency_hz == 108_000_000
+    expected = synthetic_s11(87_500_000)
+    assert points[0].s11.real == pytest.approx(expected.real, abs=1e-5)
+    assert points[0].s11.imag == pytest.approx(expected.imag, abs=1e-5)
     assert all(point.s21 is not None for point in points)
     assert "sweep 87500000 108000000" in transport.calls
     assert "sweep 87500000 108000000 101" not in transport.calls
+    assert "pause" in transport.calls
+    assert "resume" in transport.calls
     assert "frequencies" in transport.calls
     assert "data 0" in transport.calls
     assert "data 1" in transport.calls
+    last_pause = len(transport.calls) - 1 - transport.calls[::-1].index("pause")
+    assert transport.calls.index("data 0") > last_pause
+    assert transport.calls.index("data 1") > last_pause
 
-    driver.apply_sweep_config(SweepConfig(3_000_000, 30_000_000, 101))
+    applied = driver.apply_sweep_config(SweepConfig(3_000_000, 30_000_000, 101))
+    assert applied == ""
     assert "sweep 3000000 30000000" in transport.calls
     assert "sweep 3000000 30000000 101" not in transport.calls
     with pytest.raises(DeviceError, match="101"):
         driver.scan(SweepConfig(87_500_000, 108_000_000, 201))
     with pytest.raises(DeviceError, match="fixa"):
         driver.scan(SweepConfig(87_500_000, 108_000_000, 201))
+
+
+def test_original_nanovna_f_is_detected_by_protocol_with_generic_usb_name():
+    transport = NanoVnaFOriginalTransport("DEEPELEC")
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    info = driver.connect()
+    assert info.model == "NanoVNA-F"
+    assert info.firmware == "desconhecido"
+    assert not driver.capabilities.supports_sweep_points
+    assert driver.capabilities.min_points == 101
+    assert driver.capabilities.max_points == 101
+
+
+def test_calibration_sequence_on_original_nanovna_f_reads_fresh_sweep():
+    transport = NanoVnaFOriginalTransport()
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    driver.connect()
+    driver.apply_sweep_config(SweepConfig(87_500_000, 108_000_000, 101))
+    driver.cal_reset()
+    assert driver.read_cal_status() == ""
+    driver.cal_open()
+    assert transport.last_cal_fresh is True
+    assert driver.read_cal_status() == "open"
+    driver.cal_short()
+    assert driver.read_cal_status() == "open short"
+    driver.cal_load()
+    assert driver.read_cal_status() == "load open short"
+    driver.cal_done()
+    assert driver.read_cal_status() == "load Es Er cal'ed"
+    driver.cal_off()
+    assert driver.read_cal_status() == "load Es Er"
+    driver.cal_on()
+    assert driver.read_cal_status() == "load Es Er cal'ed"
+    driver.save_calibration(4)
+    driver.load_calibration(4)
+    assert "save 4" in transport.calls
+    assert "recall 4" in transport.calls
+    points = driver.scan(SweepConfig(87_500_000, 108_000_000, 101))
+    assert len(points) == 101
+    assert all(point.s21 is not None for point in points)
+
+
+def test_original_nanovna_f_full_two_port_calibration_flags():
+    transport = NanoVnaFOriginalTransport()
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    driver.connect()
+    driver.apply_sweep_config(SweepConfig(87_500_000, 108_000_000, 101))
+    driver.cal_reset()
+    driver.cal_open()
+    driver.cal_short()
+    driver.cal_load()
+    driver.cal_thru()
+    driver.cal_isolation()
+    assert driver.read_cal_status() == "load open short thru isoln"
+    driver.cal_done()
+    assert driver.read_cal_status() == "load isoln Es Er Et cal'ed"
 
 
 def test_scan_rejects_incomplete_data():
@@ -231,6 +361,21 @@ def test_driver_cleans_usb_fallback_model_names():
         50_000,
         1_500_000_000,
         101,
+    )
+    assert NanoVNAH4._clean_probe_text("Command not recognised.") == ""
+    assert NanoVNAH4._clean_probe_text("usage: data [array]") == ""
+    assert (
+        NanoVNAH4._clean_probe_text("Model: NanoVNA-H4")
+        == "Model: NanoVNA-H4"
+    )
+    assert NanoVNAH4._is_fixed_101_console(
+        "", "", "50000 1000000000 101", "desconhecido"
+    )
+    assert not NanoVNAH4._is_fixed_101_console(
+        "Model: NanoVNA-F_V2\nFrequency: 50k ~ 3GHz",
+        "scan sweep cal data",
+        "50000 3000000000 101",
+        "NanoVNA-F_V2",
     )
 
 
