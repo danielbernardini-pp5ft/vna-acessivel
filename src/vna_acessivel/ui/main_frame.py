@@ -14,8 +14,8 @@ from ..application.controller import AppController
 from ..remote_diagnostics import get_shared_diagnostics
 from ..devices.base import OperationCancelled
 from ..devices.serial_ports import normalize_serial_port, serial_port_error
-from ..domain.calculations import min_swr_point
-from ..domain.formatting import format_marker, format_swr
+from ..domain.calculations import group_delay_seconds_at_point, min_swr_point
+from ..domain.formatting import format_marker, format_point, format_swr
 from ..domain.models import (
     FONT_COLOR_KEYS,
     Marker,
@@ -512,12 +512,29 @@ class MainFrame(wx.Frame):
         self.set_measurement(measurement)
         best = min_swr_point(measurement.points)
         message = f"Varredura concluída com {len(measurement.points)} pontos."
+        self.notebook.SetSelection(PAGE_RESULTS)
         if best is not None:
             point, swr = best
+            index = measurement.points.index(point)
+            group_delay = (
+                group_delay_seconds_at_point(measurement.points, index)
+                if point.s21 is not None
+                else None
+            )
+            values = format_point(
+                point,
+                measurement.z0,
+                self.settings.decimal_places,
+                group_delay,
+            )
             message += (
                 f" Menor ROE {format_swr(swr)} em "
                 f"{point.frequency_hz / 1e6:.6f} MHz."
+                f" Valores: {values}."
             )
+            self.results_panel.select_frequency(point.frequency_hz)
+        else:
+            self.results_panel.focus_list()
         self.measurement_panel.set_status(message)
         self.log(message, "info")
 
