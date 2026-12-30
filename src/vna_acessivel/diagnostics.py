@@ -11,7 +11,6 @@ from .devices.nanovna_h4 import NanoVNAH4
 from .devices.serial_ports import (
     normalize_serial_port,
     serial_port_error,
-    sort_serial_ports,
 )
 from .devices.transports import FakeTransport, SerialTransport
 
@@ -35,16 +34,10 @@ def _package_version(name: str) -> str:
 
 
 def list_ports() -> list[tuple[str, str]]:
-    try:
-        from serial.tools import list_ports as serial_list_ports
-    except ImportError:
-        return []
-    return sort_serial_ports(
-        [
-            (port.device, port.description or "")
-            for port in serial_list_ports.comports()
-        ]
-    )
+    from .devices.serial_ports import list_serial_ports
+
+    ports, _errors = list_serial_ports()
+    return ports
 
 
 def build_parser() -> argparse.ArgumentParser:

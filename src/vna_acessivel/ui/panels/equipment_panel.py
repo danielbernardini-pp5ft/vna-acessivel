@@ -120,6 +120,10 @@ class EquipmentPanel(wx.Panel):
         self.port_choice.Bind(wx.EVT_TEXT_ENTER, self._on_port_enter)
         self.refresh_ports()
         self.set_connected(False)
+        self._port_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_port_timer, self._port_timer)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_port_destroy)
+        self._port_timer.Start(2500)
 
     def _update_port_hint(self) -> None:
         text = self.port_choice.GetValue().strip()
@@ -154,15 +158,41 @@ class EquipmentPanel(wx.Panel):
             )
         else:
             self.port_hint.SetLabel(
-                "Nenhuma porta detectada. Digite a porta manualmente, por exemplo COM5, "
-                "ou use Atualizar lista de portas."
+                "Nenhuma porta detectada. Verifique o cabo USB, a alimentação do "
+                "NanoVNA e o driver no Gerenciador de Dispositivos. Você também pode "
+                "digitar a porta manualmente, por exemplo COM5, ou usar Atualizar "
+                "lista de portas."
             )
 
     def refresh_ports(self, announce: bool = True) -> None:
+        ports = self.frame.controller.list_ports(report_errors=True)
+        self._apply_ports(ports, announce=announce)
+
+    def _on_port_timer(self, event: wx.TimerEvent) -> None:
+        if self._updating_ports:
+            return
+        try:
+            ports = self.frame.controller.list_ports(report_errors=False)
+            current = list(zip(self._port_devices, self._port_descriptions))
+            if ports == current:
+                return
+            self._apply_ports(ports, announce=True)
+        except Exception:
+            pass
+
+    def _on_port_destroy(self, event: wx.WindowDestroyEvent) -> None:
+        try:
+            self._port_timer.Stop()
+        except Exception:
+            pass
+        event.Skip()
+
+    def _apply_ports(
+        self, ports: list[tuple[str, str]], announce: bool = True
+    ) -> None:
         previous_device = self.selected_port()
         manual_text = self._manual_port_text
         manual_device = normalize_serial_port(manual_text) if manual_text else None
-        ports = self.frame.controller.list_ports()
         self._port_devices = [device for device, _ in ports]
         self._port_descriptions = [description for _, description in ports]
         labels = [

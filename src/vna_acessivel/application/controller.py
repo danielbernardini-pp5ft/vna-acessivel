@@ -15,9 +15,9 @@ from ..application.export_service import (
 from ..devices.base import DeviceError
 from ..devices.nanovna_h4 import NanoVNAH4
 from ..devices.serial_ports import (
+    list_serial_ports,
     normalize_serial_port,
     serial_port_error,
-    sort_serial_ports,
 )
 from ..devices.transports import FakeTransport, SerialTransport
 from ..domain.calculations import (
@@ -76,20 +76,17 @@ class AppController:
         self.connected_port: str | None = None
         self._log = log or _noop_log
 
-    @staticmethod
-    def list_ports() -> list[tuple[str, str]]:
-        try:
-            from serial.tools import list_ports
-        except ImportError:
-            return []
-        try:
-            ports = [
-                (port.device, port.description or "")
-                for port in list_ports.comports()
-            ]
-            return sort_serial_ports(ports)
-        except Exception:
-            return []
+    def list_ports(self, report_errors: bool = True) -> list[tuple[str, str]]:
+        ports, errors = list_serial_ports()
+        if errors and report_errors:
+            detail = "; ".join(errors)
+            self._log(f"Falha ao listar portas seriais: {detail}", "aviso")
+            self.report_error(
+                "app_error",
+                "serial.list",
+                f"Falha ao listar portas seriais: {detail}",
+            )
+        return ports
 
     def connect_serial(self, port: str) -> DeviceInfo:
         normalized = normalize_serial_port(port)

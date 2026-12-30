@@ -116,6 +116,8 @@ O resultado é `dist\VNA-Acessivel-Setup-0.3.5.exe` (aproximadamente 16 MB). O s
 4. O programa identifica modelo (`NanoVNA-H 4`, `NanoVNA-F_V2`, etc.), firmware e faixa de frequência quando disponíveis.
 5. O estado da conexão aparece na barra de status.
 
+A lista de portas é atualizada automaticamente a cada 2,5 s e pelo botão **Atualizar lista de portas**. Ela usa o pyserial e, como reserva no Windows, lê as portas COM ativas no registro (`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`). Se uma dessas leituras falhar, o erro é registrado no histórico e enviado automaticamente no relatório de diagnóstico.
+
 Também é possível listar as portas pelo diagnóstico:
 
 ```powershell
