@@ -209,22 +209,36 @@ class NanoVNAH4(Device):
             )
         errors: list[str] = []
         points: list[SweepPoint] | None = None
-        if self._capabilities.supports_scan:
+        # Apenas no NanoVNA-F 1.0.2 com sweep por pontos: a varredura contínua
+        # ativa faz scan/sweep expirarem. Pausa durante a medição e retoma no fim.
+        pause_for_scan = self._should_pause_sweep_for_scan()
+        if pause_for_scan:
             try:
-                points = self._scan_ascii(config, cancel)
-            except OperationCancelled:
-                raise
-            except DeviceError as exc:
-                errors.append(str(exc))
+                self._command("pause")
+                self._sweep_paused_for_cal = True
+            except Exception:
+                pass
+        try:
+            if self._capabilities.supports_scan:
+                try:
+                    points = self._scan_ascii(config, cancel)
+                except OperationCancelled:
+                    raise
+                except DeviceError as exc:
+                    errors.append(str(exc))
+            if points is None:
+                try:
+                    points = self._sweep_and_data(config, cancel)
+                except OperationCancelled:
+                    raise
+                except DeviceError as exc:
+                    errors.append(str(exc))
+        finally:
+            if pause_for_scan:
+                self._resume_sweep_after_cal()
         if points is None:
-            try:
-                points = self._sweep_and_data(config, cancel)
-            except OperationCancelled:
-                raise
-            except DeviceError as exc:
-                errors.append(str(exc))
-        if points is None:
-            detail = "; ".join(errors) if errors else "resposta inválida"
+            parts = [error.strip().rstrip(".") for error in errors if error.strip()]
+            detail = "; ".join(parts) + "." if parts else "resposta inválida."
             raise DeviceError(f"Não foi possível concluir a varredura: {detail}")
         self._check_cancel(cancel)
         if len(points) != config.points:
@@ -252,6 +266,12 @@ class NanoVNAH4(Device):
             and re.search(r"\bpause\b", help_lower)
             and re.search(r"\bresume\b", help_lower)
             and re.search(r"\bsweep\b", help_lower)
+        )
+
+    def _should_pause_sweep_for_scan(self) -> bool:
+        return bool(
+            self._capabilities.supports_sweep_points
+            and self._should_manage_sweep_for_cal()
         )
 
     def _resume_sweep_after_cal(self) -> None:
@@ -587,6 +607,8 @@ class NanoVNAH4(Device):
         self, config: SweepConfig, cancel: threading.Event | None
     ) -> list[SweepPoint]:
         timeout = max(3.0, 0.01 * config.points + 2.0)
+        if self._should_pause_sweep_for_scan():
+            timeout = max(timeout, CAL_TIMEOUT)
         response = self._command(
             f"scan {config.start_hz} {config.stop_hz} {config.points} 7",
             timeout,
@@ -627,6 +649,8 @@ class NanoVNAH4(Device):
     ) -> list[SweepPoint]:
         if not self._capabilities.supports_sweep_points:
             return self._fixed_sweep_and_data(config, cancel)
+        if self._should_pause_sweep_for_scan():
+            return self._points_sweep_and_data(config, cancel)
         timeout = max(3.0, config.points * 0.02)
         sweep_response = self._command(
             f"sweep {config.start_hz} {config.stop_hz} {config.points}"
@@ -670,6 +694,37 @@ class NanoVNAH4(Device):
                 self._command("resume")
             except Exception:
                 pass
+
+    def _points_sweep_and_data(
+        self, config: SweepConfig, cancel: threading.Event | None
+    ) -> list[SweepPoint]:
+        """Varredura com pontos no NanoVNA-F 1.0.2, pausando a varredura contínua."""
+        try:
+            self._command("pause")
+            self._sweep_paused_for_cal = True
+            toggle = self._temporary_start(config.start_hz, config.stop_hz)
+            if toggle is not None:
+                self._command(
+                    f"sweep {toggle} {config.stop_hz} {config.points}",
+                    max(self.default_timeout, CAL_TIMEOUT),
+                )
+            self._command(
+                f"sweep {config.start_hz} {config.stop_hz} {config.points}",
+                max(self.default_timeout, CAL_TIMEOUT),
+            )
+            self._command("resume")
+            self._sweep_paused_for_cal = False
+            self._wait_fixed_sweep(cancel)
+            self._command("pause")
+            self._sweep_paused_for_cal = True
+            timeout = max(5.0, config.points * 0.02)
+            frequencies = self._read_frequencies(timeout)
+            self._check_cancel(cancel)
+            gammas = self._read_gamma_data(max(5.0, len(frequencies) * 0.02))
+            self._check_cancel(cancel)
+            return self._finish_points(config, frequencies, gammas, cancel)
+        finally:
+            self._resume_sweep_after_cal()
 
     def _refresh_fixed_sweep_for_collect(self) -> None:
         """Força uma varredura nova antes de coletar um padrão no NanoVNA-F."""

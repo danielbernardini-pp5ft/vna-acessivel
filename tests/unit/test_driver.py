@@ -318,6 +318,7 @@ class NanoVnaFV102Transport(FakeTransport):
         self._sweep = (143000, 149000, 301)
         self._cal_flags: set[str] = set()
         self.paused = False
+        self._last_frequencies: list[int] = []
 
     def write(self, data: bytes) -> None:
         if not self._open:
@@ -348,6 +349,43 @@ class NanoVnaFV102Transport(FakeTransport):
             elif len(parts) >= 3:
                 self._sweep = (int(parts[1]), int(parts[2]), self._sweep[2])
             return ""
+        if command.startswith("scan "):
+            parts = command.split()
+            start = int(parts[1])
+            stop = int(parts[2])
+            points = int(parts[3]) if len(parts) >= 4 else 101
+            if points <= 1:
+                frequencies = [start]
+            else:
+                step = (stop - start) / (points - 1)
+                frequencies = [int(round(start + step * i)) for i in range(points)]
+            return "\r\n".join(
+                f"{f} {synthetic_s11(f).real:.6f} {synthetic_s11(f).imag:.6f} "
+                f"{synthetic_s21(f).real:.6f} {synthetic_s21(f).imag:.6f}"
+                for f in frequencies
+            )
+        if command == "frequencies":
+            start, stop, points = self._sweep
+            step = (stop - start) / (points - 1)
+            self._last_frequencies = [
+                int(round(start + step * i)) for i in range(points)
+            ]
+            return "\r\n".join(str(f) for f in self._last_frequencies)
+        if command in ("data 0", "data 1"):
+            start, stop, points = self._sweep
+            frequencies = self._last_frequencies or [
+                int(round(start + (stop - start) * i / (points - 1)))
+                for i in range(points)
+            ]
+            if command == "data 0":
+                return "\r\n".join(
+                    f"{synthetic_s11(f).real:.6f} {synthetic_s11(f).imag:.6f}"
+                    for f in frequencies
+                )
+            return "\r\n".join(
+                f"{synthetic_s21(f).real:.6f} {synthetic_s21(f).imag:.6f}"
+                for f in frequencies
+            )
         if command == "pause":
             self.paused = True
             return ""
@@ -433,6 +471,88 @@ def test_calibration_on_nanovna_f_firmware_102_pauses_sweep():
     assert not transport.paused
     assert "pause" in transport.calls
     assert "resume" in transport.calls
+
+
+class NanoVnaFV102BusySweepTransport(NanoVnaFV102Transport):
+    """Simula a issue #5: scan/sweep expiram com a varredura contínua ativa."""
+
+    def write(self, data: bytes) -> None:
+        command = data.decode("ascii", errors="replace").strip()
+        if not self.paused and command.startswith(("scan ", "sweep ")):
+            self.calls.append(command)
+            self._pending = b""
+            return
+        super().write(data)
+
+
+def test_verify_scan_on_nanovna_f_102_pauses_continuous_sweep():
+    transport = NanoVnaFV102BusySweepTransport()
+    transport._sweep = (136_000_000, 174_000_000, 101)
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    driver.connect()
+    config = SweepConfig(136_000_000, 174_000_000, 101)
+    driver.cal_reset()
+    driver.cal_open()
+    driver.cal_short()
+    driver.cal_load()
+    driver.cal_done()
+    driver.cal_on()
+    assert "cal'ed" in driver.read_cal_status()
+    transport.calls.clear()
+    points = driver.scan(config)
+    assert len(points) == 101
+    assert transport.calls[0] == "pause"
+    assert transport.calls[-1] == "resume"
+    assert not transport.paused
+    assert any(call.startswith("scan ") for call in transport.calls)
+
+
+def test_verify_fallback_on_nanovna_f_102_uses_fresh_points_sweep():
+    class ScanFailsTransport(NanoVnaFV102BusySweepTransport):
+        def _respond(self, command: str) -> str:
+            if command.startswith("scan "):
+                return "usage: scan"
+            return super()._respond(command)
+
+    transport = ScanFailsTransport()
+    transport._sweep = (136_000_000, 174_000_000, 101)
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    driver.connect()
+    config = SweepConfig(136_000_000, 174_000_000, 101)
+    driver.read_cal_status()
+    points = driver.scan(config)
+    assert len(points) == 101
+    assert any(
+        call.startswith("sweep 136000001 174000000 101")
+        for call in transport.calls
+    )
+    assert any(
+        call.startswith("sweep 136000000 174000000 101")
+        for call in transport.calls
+    )
+    assert transport.calls[-1] == "resume"
+
+
+def test_scan_timeout_message_has_no_double_punctuation():
+    class FailScanSweepTransport(NanoVnaFV102Transport):
+        def write(self, data: bytes) -> None:
+            command = data.decode("ascii", errors="replace").strip()
+            if command.startswith(("scan ", "sweep ")):
+                self.calls.append(command)
+                self._pending = b""
+                return
+            super().write(data)
+
+    transport = FailScanSweepTransport()
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    driver.connect()
+    config = SweepConfig(136_000_000, 174_000_000, 101)
+    driver.read_cal_status()
+    with pytest.raises(DeviceError) as excinfo:
+        driver.scan(config)
+    message = str(excinfo.value)
+    assert ".;" not in message
+    assert message.endswith(".")
 
 
 def test_scan_rejects_incomplete_data():
