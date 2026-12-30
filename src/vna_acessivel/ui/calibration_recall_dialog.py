@@ -284,6 +284,12 @@ class CalibrationRecallDialog(wx.Dialog):
             message = f"Erro ao recuperar a calibração do slot {slot}: {error}"
             self.status_text.SetValue(message)
             self.frame.log(message, "erro")
+            try:
+                self.frame.report_error(
+                    "calibration_error", "ui.calibration_recall", message
+                )
+            except Exception:
+                pass
         else:
             message = f"Calibração recuperada do slot {slot}."
             if response and response.strip():

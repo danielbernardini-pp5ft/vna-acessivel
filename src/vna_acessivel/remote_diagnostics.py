@@ -232,6 +232,7 @@ class RemoteDiagnostics:
         self._upload_lock = threading.Lock()
         self._stop = threading.Event()
         self._upload_thread: threading.Thread | None = None
+        self._recent_auto: deque[tuple[float, str]] = deque(maxlen=50)
         self.install_id = self._load_install_id()
         self._session_file = self.events_dir / f"session-{int(time.time() * 1000)}.jsonl"
         self.event("app_start", "app", "Aplicativo iniciado.")
@@ -346,6 +347,20 @@ class RemoteDiagnostics:
         simulated: bool | None = None,
         auto_upload: bool = True,
     ) -> dict:
+        normalized = " ".join(str(description or "").lower().split())
+        if normalized:
+            now = time.time()
+            with self._lock:
+                while self._recent_auto and now - self._recent_auto[0][0] > 30.0:
+                    self._recent_auto.popleft()
+                for _, previous in self._recent_auto:
+                    if len(normalized) >= 8 and len(previous) >= 8 and (
+                        normalized in previous or previous in normalized
+                    ):
+                        if auto_upload:
+                            self.request_upload()
+                        return {}
+                self._recent_auto.append((now, normalized))
         report = self.create_report(category, module, description, stack_trace, simulated)
         if auto_upload:
             self.request_upload()

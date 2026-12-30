@@ -300,8 +300,51 @@ class MainFrame(wx.Frame):
         else:
             self.SetStatusText("Desconectado", 1)
 
+    def report_error(
+        self,
+        category: str,
+        module: str,
+        description: str,
+        stack_trace: str = "",
+    ) -> None:
+        try:
+            self.diagnostics.submit_error(
+                category,
+                module,
+                description,
+                stack_trace,
+                simulated=self.diagnostics.simulated,
+                auto_upload=bool(self.settings.send_diagnostics),
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _looks_like_input_validation(message: str) -> bool:
+        text = (message or "").strip().lower()
+        prefixes = (
+            "aguarde a varredura",
+            "conecte o equipamento",
+            "não há medição",
+            "não há porta",
+            "selecione ",
+            "informe ",
+            "z0 inválido",
+            "o nome do marcador",
+            "quantidade de pontos",
+            "frequência inválida",
+            "valor inválido",
+            "casas decimais inválidas",
+            "faixa de frequência inválida",
+            "parâmetros inválidos",
+        )
+        return text.startswith(prefixes)
+
     def show_error(self, message: str) -> None:
         self.log(f"Erro: {message}", "erro")
+        if not self._looks_like_input_validation(message):
+            # Todo erro mostrado ao usuário é enviado automaticamente ao GitHub.
+            self.report_error("app_error", "ui", message)
         wx.MessageBox(message, "Erro", wx.OK | wx.ICON_ERROR, self)
 
     def connect_device(self, port: str | None, simulated: bool) -> None:

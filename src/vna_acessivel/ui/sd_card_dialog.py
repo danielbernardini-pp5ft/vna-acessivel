@@ -180,6 +180,15 @@ class SdCardDialog(wx.Dialog):
     def set_status(self, message: str) -> None:
         self.status_text.SetLabel(message)
 
+    def _show_card_error(self, message: str) -> None:
+        text = (message or "").strip().lower()
+        if not text.startswith(("conecte o equipamento", "este firmware não oferece")):
+            try:
+                self.frame.report_error("app_error", "sd_card", message)
+            except Exception:
+                pass
+        wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+
     def refresh_files(
         self, show_errors: bool = False, success_message: str | None = None
     ) -> None:
@@ -191,7 +200,7 @@ class SdCardDialog(wx.Dialog):
             message = "Conecte o equipamento para acessar o cartão SD."
             self.set_status(message)
             if show_errors:
-                wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+                self._show_card_error(message)
             return
         capabilities = controller.capabilities
         if capabilities is not None and not capabilities.supports_sd_card:
@@ -204,7 +213,7 @@ class SdCardDialog(wx.Dialog):
             self.set_status(message)
             self.update_controls()
             if show_errors:
-                wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+                self._show_card_error(message)
             return
         self.set_busy(True)
         self.set_status("Lendo a lista de arquivos do cartão SD...")
@@ -230,7 +239,7 @@ class SdCardDialog(wx.Dialog):
         self.update_controls()
         self.frame.log(f"Cartão SD: {message}", "erro")
         if show_errors:
-            wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+            self._show_card_error(message)
 
     def _refresh_done(
         self, files: list[SdFile], success_message: str | None
@@ -266,7 +275,7 @@ class SdCardDialog(wx.Dialog):
         if not controller.is_connected:
             message = "Conecte o equipamento para baixar o arquivo."
             self.set_status(message)
-            wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+            self._show_card_error(message)
             return
         dialog = wx.FileDialog(
             self,
@@ -310,7 +319,7 @@ class SdCardDialog(wx.Dialog):
         self.set_busy(False)
         self.set_status(message)
         self.frame.log(f"Cartão SD: {message}", "erro")
-        wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+        self._show_card_error(message)
 
     def _download_done(self, name: str, path: str, size: int) -> None:
         if self._closing:
@@ -372,7 +381,7 @@ class SdCardDialog(wx.Dialog):
         if not controller.is_connected:
             message = "Conecte o equipamento para excluir o arquivo."
             self.set_status(message)
-            wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+            self._show_card_error(message)
             return
         if not self.confirm_delete(file.name):
             self.set_status("Exclusão cancelada.")
@@ -401,7 +410,7 @@ class SdCardDialog(wx.Dialog):
         self.set_busy(False)
         self.set_status(message)
         self.frame.log(f"Cartão SD: {message}", "erro")
-        wx.MessageBox(message, "Cartão SD", wx.OK | wx.ICON_ERROR, self)
+        self._show_card_error(message)
 
     def _delete_done(self, name: str) -> None:
         if self._closing:
