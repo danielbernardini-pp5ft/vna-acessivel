@@ -38,10 +38,27 @@ def configure_logging() -> Path | None:
 
 
 def log_exception(exc_type, exc_value, exc_tb) -> None:
-    logging.error(
-        "Erro não tratado:\n%s",
-        "".join(traceback.format_exception(exc_type, exc_value, exc_tb)),
-    )
+    detail = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+    logging.error("Erro não tratado:\n%s", detail)
+    try:
+        from .persistence.storage import load_settings
+        from .remote_diagnostics import get_shared_diagnostics
+
+        diagnostics = get_shared_diagnostics()
+        diagnostics.event(
+            "unhandled_exception",
+            "app",
+            f"Erro não tratado: {getattr(exc_type, '__name__', exc_type)}: {exc_value}",
+        )
+        diagnostics.submit_error(
+            "crash",
+            "app.main",
+            f"Erro não tratado: {getattr(exc_type, '__name__', exc_type)}: {exc_value}",
+            detail,
+            auto_upload=bool(load_settings().send_diagnostics),
+        )
+    except Exception:
+        pass
     if sys.__stderr__ is not None:
         traceback.print_exception(exc_type, exc_value, exc_tb)
 

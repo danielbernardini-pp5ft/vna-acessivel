@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import sys
 import threading
+import traceback
 from typing import Callable
 
 from ..application.analysis import AnalysisResult, ComparisonResult, analyze, compare
@@ -61,8 +63,10 @@ class AppController:
         self,
         settings: AppSettings | None = None,
         log: LogCallback | None = None,
+        diagnostics=None,
     ) -> None:
         self.settings = settings or load_settings()
+        self.diagnostics = diagnostics
         self.device: NanoVNAH4 | None = None
         self.transport = None
         self.device_info: DeviceInfo | None = None
@@ -93,6 +97,15 @@ class AppController:
             raise ValueError(serial_port_error(port))
         self.disconnect()
         transport = SerialTransport(normalized)
+        if self.diagnostics is not None:
+            self.diagnostics.simulated = False
+            self.diagnostics.usb_snapshot = {
+                "porta": normalized,
+                "velocidade": str(getattr(transport, "baudrate", "")),
+                "timeout_s": str(getattr(transport, "timeout", "")),
+                "modelo_usb": str(getattr(transport, "fallback_model", None) or "não informado"),
+            }
+            self.diagnostics.event("connect_serial", "device.connect", f"Tentando conectar na porta {normalized}.", {"porta": normalized})
         info = self._connect_transport(transport)
         self.connected_port = normalized
         return info
@@ -100,29 +113,86 @@ class AppController:
     def connect_simulated(self) -> DeviceInfo:
         self.disconnect()
         transport = FakeTransport()
+        if self.diagnostics is not None:
+            self.diagnostics.simulated = True
+            self.diagnostics.usb_snapshot = {"porta": "SIMULADOR", "modo": "simulado"}
         info = self._connect_transport(transport)
         self.connected_port = "SIMULADOR"
         return info
 
     def _connect_transport(self, transport) -> DeviceInfo:
-        driver = NanoVNAH4(transport)
+        hook = self._on_protocol if self.diagnostics is not None else None
+        driver = NanoVNAH4(transport, protocol_hook=hook)
         try:
             info = driver.connect()
-        except Exception:
+        except Exception as exc:
             self.device = None
             self.transport = None
             self.device_info = None
             self.capabilities = None
+            detail = traceback.format_exc()
+            message = str(exc) or detail
+            category = "serial_open" if "porta" in message.lower() and "abrir" in message.lower() else "device_not_recognized"
+            self._report_error(category, "device.connect", f"Falha ao conectar: {message}", detail)
             raise
         self.device = driver
         self.transport = transport
         self.device_info = info
         self.capabilities = driver.capabilities
+        if self.diagnostics is not None:
+            caps = driver.capabilities
+            self.diagnostics.event(
+                "connect_ok",
+                "device.connect",
+                f"Conectado a {info.model}; firmware {info.firmware}.",
+                {
+                    "modelo": info.model,
+                    "firmware": info.firmware,
+                    "pontos_min": str(caps.min_points),
+                    "pontos_max": str(caps.max_points if caps.max_points is not None else "não confirmado"),
+                    "scan": "sim" if caps.supports_scan else "não",
+                    "sweep_pontos": "sim" if caps.supports_sweep_points else "não",
+                },
+            )
         self.log(
             f"Conectado a {info.model}; firmware {info.firmware}.",
             "info",
         )
         return info
+
+    def _on_protocol(self, command: str, response: str, duration_ms: int, note: str = "") -> None:
+        if self.diagnostics is not None:
+            self.diagnostics.protocol(command, response, duration_ms, note)
+
+    def report_error(
+        self,
+        category: str,
+        module: str,
+        description: str,
+        stack_trace: str = "",
+    ) -> None:
+        if self.diagnostics is None:
+            return
+        try:
+            self.diagnostics.submit_error(
+                category,
+                module,
+                description,
+                stack_trace,
+                simulated=self.diagnostics.simulated,
+                auto_upload=bool(self.settings.send_diagnostics),
+            )
+        except Exception:
+            pass
+
+    def _report_error(
+        self,
+        category: str,
+        module: str,
+        description: str,
+        stack_trace: str = "",
+    ) -> None:
+        self.report_error(category, module, description, stack_trace)
 
     def disconnect(self) -> None:
         if self.device is not None:
@@ -147,7 +217,19 @@ class AppController:
     ) -> Measurement:
         if self.device is None:
             raise DeviceError("Conecte o equipamento antes de medir.")
-        points = self.device.scan(config, progress, cancel)
+        try:
+            points = self.device.scan(config, progress, cancel)
+        except Exception as exc:
+            from ..devices.base import OperationCancelled
+
+            if not isinstance(exc, OperationCancelled):
+                self._report_error(
+                    "scan_error",
+                    "device.scan",
+                    f"Falha na varredura ({config.start_hz} a {config.stop_hz} Hz, {config.points} pontos): {exc}",
+                    traceback.format_exc(),
+                )
+            raise
         measurement = Measurement(
             config=config,
             points=points,
@@ -171,7 +253,19 @@ class AppController:
     ) -> Measurement:
         if self.device is None:
             raise DeviceError("Conecte o equipamento antes de medir S21.")
-        points = self.device.scan(config, progress, cancel)
+        try:
+            points = self.device.scan(config, progress, cancel)
+        except Exception as exc:
+            from ..devices.base import OperationCancelled
+
+            if not isinstance(exc, OperationCancelled):
+                self._report_error(
+                    "scan_error",
+                    "device.scan_s21",
+                    f"Falha na varredura S21: {exc}",
+                    traceback.format_exc(),
+                )
+            raise
         if not points or any(point.s21 is None for point in points):
             raise DeviceError(
                 "O equipamento não retornou dados de transmissão S21 "

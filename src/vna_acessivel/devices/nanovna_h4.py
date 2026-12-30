@@ -57,10 +57,12 @@ class NanoVNAH4(Device):
         transport: Transport,
         default_timeout: float = DEFAULT_TIMEOUT,
         fixed_sweep_wait_s: float = FIXED_SWEEP_WAIT_S,
+        protocol_hook=None,
     ):
         self.transport = transport
         self.default_timeout = default_timeout
         self.fixed_sweep_wait_s = fixed_sweep_wait_s
+        self.protocol_hook = protocol_hook
         self._info = DeviceInfo()
         self._capabilities = DeviceCapabilities()
         self._connected = False
@@ -97,24 +99,20 @@ class NanoVNAH4(Device):
 
     @_serialized
     def identify(self) -> DeviceInfo:
+        info_error = ""
         try:
             # O NanoVNA-F original responde "Command not recognised." aos
             # comandos que não existem. Essas respostas não são dados do aparelho.
             info_text = self._clean_probe_text(self._command("info"))
         except DeviceError as exc:
-            raise DeviceError(
-                "O equipamento não respondeu ao comando de identificação. "
-                "Verifique a porta e se o firmware usa console de texto "
-                "(NanoVNA-H, H4 ou F). Modelos NanoVNA V2, S-A-A-2, "
-                "LiteVNA e VNA6000 usam protocolo binário e não são "
-                f"suportados. Detalhe: {exc}"
-            ) from exc
+            info_text = ""
+            info_error = str(exc)
         try:
             version_text = self._clean_probe_text(self._command("version"))
         except (DeviceError, TransportError):
             version_text = ""
         try:
-            help_text = self._clean_probe_text(self._command("help"))
+            help_text = self._clean_probe_text(self._command("help", 5.0))
         except (DeviceError, TransportError):
             help_text = ""
         current_sweep = ""
@@ -145,6 +143,15 @@ class NanoVNAH4(Device):
                 for token in ("load", "open", "short", "cal'ed")
             )
 
+        if not identified:
+            raise DeviceError(
+                "O equipamento não respondeu aos comandos de um NanoVNA de console "
+                "de texto. Verifique a porta e se o firmware usa console de texto "
+                "(NanoVNA-H, H4 ou F). Modelos NanoVNA V2, S-A-A-2, LiteVNA e "
+                "VNA6000 usam protocolo binário e não são suportados."
+                + (f" Detalhe: {info_error}" if info_error else "")
+            )
+
         fallback_model = self._clean_model_name(
             getattr(self.transport, "fallback_model", None)
         )
@@ -153,11 +160,14 @@ class NanoVNAH4(Device):
         ):
             fallback_model = None
         model = self._parse_model(info_text) or fallback_model or "desconhecido"
-        if self._is_fixed_101_console(
+        fixed_101 = self._is_fixed_101_console(
             info_text, help_text, current_sweep, model
-        ) and "nanovna" not in model.lower():
+        )
+        if fixed_101 and "nanovna" not in model.lower():
             model = "NanoVNA-F"
-        firmware = self._first_line(version_text) or "desconhecido"
+        firmware = self._first_line(version_text) or (
+            "original (sem comando version)" if fixed_101 else "desconhecido"
+        )
         self._info = DeviceInfo(
             model=model,
             firmware=firmware,
@@ -754,14 +764,17 @@ class NanoVNAH4(Device):
 
     @_serialized
     def _command(self, command: str, timeout: float | None = None) -> str:
+        started = time.monotonic()
         try:
             self.transport.reset_input_buffer()
             self.transport.write((command + "\r").encode("ascii"))
             raw = self.transport.read_until(PROMPT, timeout or self.default_timeout)
         except TransportTimeout as exc:
+            self._notify_protocol(command, started, "", f"erro: {exc}")
             raise DeviceError(str(exc)) from exc
         except TransportError as exc:
             self._connected = False
+            self._notify_protocol(command, started, "", f"erro: {exc}")
             raise DeviceError(str(exc)) from exc
         text = raw.decode("ascii", errors="replace").replace("\r", "\n")
         lines: list[str] = []
@@ -774,7 +787,21 @@ class NanoVNAH4(Device):
             if stripped == command:
                 continue
             lines.append(stripped)
-        return "\n".join(lines)
+        response = "\n".join(lines)
+        self._notify_protocol(command, started, response, "")
+        return response
+
+    def _notify_protocol(
+        self, command: str, started: float, response: str, note: str
+    ) -> None:
+        hook = self.protocol_hook
+        if hook is None:
+            return
+        try:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            hook(command, response, duration_ms, note)
+        except Exception:
+            pass
 
     def _build_capabilities(
         self, info_text: str, help_text: str, current_sweep: str, model: str
@@ -899,12 +926,16 @@ class NanoVNAH4(Device):
         )
         if is_original_f:
             return True
+        # O firmware original imprime a lista de comandos em help (pause,
+        # resume, sweep, data, cal), não tem scan e responde 101 pontos.
         triplet = NanoVNAH4._parse_sweep_triplet(current_sweep)
-        return (
-            not help_text.strip()
-            and not info_text.strip()
-            and triplet is not None
-            and triplet[2] == 101
+        if triplet is not None and triplet[2] == 101:
+            return True
+        help_lower = help_text.lower()
+        return bool(
+            re.search(r"\bpause\b", help_lower)
+            and re.search(r"\bresume\b", help_lower)
+            and re.search(r"\bsweep\b", help_lower)
         )
 
     @staticmethod

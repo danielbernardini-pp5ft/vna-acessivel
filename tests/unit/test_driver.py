@@ -64,12 +64,24 @@ def test_scan_falls_back_to_sweep_and_data():
     assert all(point.s21 is not None for point in points)
 
 
+NANO_VNA_F_HELP = (
+    "There are all commands\r\n"
+    "data: usage: data [array]\r\n"
+    "sweep: usage: sweep {start(Hz)} [stop] [points]\r\n"
+    "pause: usage: pause\r\n"
+    "resume: usage: resume\r\n"
+    "cal: usage: cal [load|open|short|thru|isoln|done|reset|on|off|in]\r\n"
+    "save: usage: save {id}\r\n"
+    "recall: usage: recall {id}\r\n"
+)
+
+
 class NanoVnaFOriginalTransport(FakeTransport):
     """Console do NanoVNA-F original conforme o firmware flyoob.
 
-    info/version/SN respondem "Command not recognised.", help não imprime nada,
-    sweep imprime usage ao aplicar a faixa e os dados só ficam novos depois que
-    a varredura em segundo plano termina.
+    info/version/SN respondem "Command not recognised.", help lista os comandos
+    (sem scan), sweep imprime usage ao aplicar a faixa e os dados só ficam novos
+    depois que a varredura em segundo plano termina.
     """
 
     def __init__(self, fallback_model: str = "NanoVNA-F Virtual COMPort"):
@@ -104,7 +116,7 @@ class NanoVnaFOriginalTransport(FakeTransport):
         if command in ("info", "version", "SN"):
             return "Command not recognised."
         if command == "help":
-            return ""
+            return NANO_VNA_F_HELP
         if command == "sweep":
             start, stop, _ = self._sweep
             return f"{start} {stop} 101"
@@ -183,10 +195,11 @@ def test_connect_and_scan_original_nanovna_f():
     driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
     info = driver.connect()
     assert info.model == "NanoVNA-F"
-    assert info.firmware == "desconhecido"
+    assert info.firmware == "original (sem comando version)"
     assert info.serial == ""
     assert info.info_text == ""
-    assert info.help_text == ""
+    assert "pause" in info.help_text
+    assert "sweep" in info.help_text
     assert info.identified
     caps = driver.capabilities
     assert not caps.supports_scan
@@ -228,11 +241,11 @@ def test_connect_and_scan_original_nanovna_f():
 
 
 def test_original_nanovna_f_is_detected_by_protocol_with_generic_usb_name():
-    transport = NanoVnaFOriginalTransport("DEEPELEC")
+    transport = NanoVnaFOriginalTransport("USB Serial Device (COM5)")
     driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
     info = driver.connect()
     assert info.model == "NanoVNA-F"
-    assert info.firmware == "desconhecido"
+    assert info.firmware == "original (sem comando version)"
     assert not driver.capabilities.supports_sweep_points
     assert driver.capabilities.min_points == 101
     assert driver.capabilities.max_points == 101
@@ -310,11 +323,21 @@ def test_scan_can_be_cancelled_before_start():
 
 
 def test_connect_timeout_raises_device_error():
-    transport = FakeTransport(fail_commands=("info",))
+    transport = FakeTransport(fail_commands=("",))
     driver = NanoVNAH4(transport)
     with pytest.raises(DeviceError, match="protocolo binário"):
         driver.connect()
     assert not transport.is_open
+
+
+def test_info_timeout_does_not_block_fingerprint_detection():
+    transport = NanoVnaFOriginalTransport("USB Serial Device (COM5)")
+    transport.fail_commands = ("info",)
+    driver = NanoVNAH4(transport, fixed_sweep_wait_s=0.01)
+    info = driver.connect()
+    assert info.model == "NanoVNA-F"
+    assert not driver.capabilities.supports_sweep_points
+    assert driver.capabilities.max_points == 101
 
 
 def test_read_cal_status():
@@ -370,6 +393,9 @@ def test_driver_cleans_usb_fallback_model_names():
     )
     assert NanoVNAH4._is_fixed_101_console(
         "", "", "50000 1000000000 101", "desconhecido"
+    )
+    assert NanoVNAH4._is_fixed_101_console(
+        "", NANO_VNA_F_HELP, "50000 1000000000 101", "desconhecido"
     )
     assert not NanoVNAH4._is_fixed_101_console(
         "Model: NanoVNA-F_V2\nFrequency: 50k ~ 3GHz",

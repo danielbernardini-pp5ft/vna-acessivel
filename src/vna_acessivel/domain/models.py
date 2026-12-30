@@ -145,3 +145,4 @@ class AppSettings:
     font_color: str = "auto"
     auto_contrast: bool = True
     show_analysis_graph: bool = False
+    send_diagnostics: bool = True

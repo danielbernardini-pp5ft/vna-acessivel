@@ -11,6 +11,7 @@ import wx
 from .. import APP_NAME, APP_VERSION
 from .. import updater
 from ..application.controller import AppController
+from ..remote_diagnostics import get_shared_diagnostics
 from ..devices.base import OperationCancelled
 from ..devices.serial_ports import normalize_serial_port, serial_port_error
 from ..domain.calculations import min_swr_point
@@ -99,8 +100,13 @@ class MainFrame(wx.Frame):
         self._scan_generation = 0
         self.measurement: Measurement | None = None
         self.selected_point: SweepPoint | None = None
-        self.controller = AppController(log=self._controller_log)
+        self.diagnostics = get_shared_diagnostics()
+        self.controller = AppController(
+            log=self._controller_log, diagnostics=self.diagnostics
+        )
         self.settings = self.controller.settings
+        if self.settings.send_diagnostics:
+            self.diagnostics.request_upload()
 
         self.CreateStatusBar(2)
         self.SetStatusWidths([-3, -2])
@@ -136,6 +142,7 @@ class MainFrame(wx.Frame):
         self.ID_CAL_STATUS = wx.NewIdRef()
         self.ID_CHECK_UPDATES = wx.NewIdRef()
         self.ID_SD_CARD = wx.NewIdRef()
+        self.ID_DIAGNOSTICS = wx.NewIdRef()
         self.ID_CONNECT = wx.NewIdRef()
         self.ID_DISCONNECT = wx.NewIdRef()
 
@@ -171,6 +178,7 @@ class MainFrame(wx.Frame):
         tools_menu.Append(self.ID_HISTORY, "Abrir histórico de eventos\tCtrl+L")
         tools_menu.Append(self.ID_CAL_STATUS, "Consultar estado da calibração")
         tools_menu.Append(self.ID_SD_CARD, "Abrir cartão SD do NanoVNA...")
+        tools_menu.Append(self.ID_DIAGNOSTICS, "Diagnóstico e relatórios de erro...")
         tools_menu.Append(self.ID_CHECK_UPDATES, "Verificar atualizações...")
         menu_bar.Append(tools_menu, "&Ferramentas")
 
@@ -200,6 +208,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self._on_cal_status_menu, id=self.ID_CAL_STATUS)
         self.Bind(wx.EVT_MENU, self._on_check_updates, id=self.ID_CHECK_UPDATES)
         self.Bind(wx.EVT_MENU, self._on_sd_card_menu, id=self.ID_SD_CARD)
+        self.Bind(wx.EVT_MENU, self._on_diagnostics_menu, id=self.ID_DIAGNOSTICS)
 
     def _build_panels(self) -> None:
         self.notebook = wx.Notebook(self)
@@ -653,6 +662,7 @@ class MainFrame(wx.Frame):
         font_color: str = "auto",
         auto_contrast: bool = True,
         show_analysis_graph: bool = False,
+        send_diagnostics: bool | None = None,
     ) -> None:
         if not math.isfinite(z0) or z0 <= 0:
             self.show_error("Z0 inválido. Use um número positivo, por exemplo 50.")
@@ -670,6 +680,10 @@ class MainFrame(wx.Frame):
         )
         self.settings.auto_contrast = bool(auto_contrast)
         self.settings.show_analysis_graph = bool(show_analysis_graph)
+        if send_diagnostics is not None:
+            self.settings.send_diagnostics = bool(send_diagnostics)
+            if self.settings.send_diagnostics:
+                self.diagnostics.request_upload()
         try:
             self.controller.save_settings()
         except Exception as exc:
@@ -685,7 +699,8 @@ class MainFrame(wx.Frame):
             f"decimais, Z0 {self.settings.z0:g} Ω, fonte "
             f"{self.settings.font_size}, cor {self.settings.font_color}, "
             f"auto-contraste {'ligado' if self.settings.auto_contrast else 'desligado'}, "
-            f"gráfico {'ligado' if self.settings.show_analysis_graph else 'desligado'}.",
+            f"gráfico {'ligado' if self.settings.show_analysis_graph else 'desligado'}, "
+            f"relatórios automáticos {'ligados' if self.settings.send_diagnostics else 'desligados'}.",
             "info",
         )
 
@@ -950,6 +965,18 @@ class MainFrame(wx.Frame):
     def _on_sd_card_menu(self, event: wx.CommandEvent) -> None:
         self.open_sd_card_dialog()
 
+    def _on_diagnostics_menu(self, event: wx.CommandEvent) -> None:
+        self.open_diagnostics_dialog()
+
+    def open_diagnostics_dialog(self) -> None:
+        from .diagnostics_dialog import DiagnosticsDialog
+
+        dialog = DiagnosticsDialog(self, self)
+        try:
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+
     def open_sd_card_dialog(self) -> None:
         from .sd_card_dialog import SdCardDialog
 
@@ -1209,6 +1236,10 @@ class MainFrame(wx.Frame):
             pass
         try:
             self.controller.save_settings()
+        except Exception:
+            pass
+        try:
+            self.diagnostics.stop()
         except Exception:
             pass
         self.Destroy()

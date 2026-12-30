@@ -201,6 +201,9 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         show_graph = data.get("show_analysis_graph", False)
         if not isinstance(show_graph, bool):
             show_graph = False
+        send_diagnostics = data.get("send_diagnostics", True)
+        if not isinstance(send_diagnostics, bool):
+            send_diagnostics = True
         return AppSettings(
             decimal_places=decimal_places,
             z0=z0,
@@ -210,6 +213,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             font_color=font_color,
             auto_contrast=auto_contrast,
             show_analysis_graph=show_graph,
+            send_diagnostics=send_diagnostics,
         )
     except (OSError, ValueError, TypeError, AttributeError):
         return AppSettings()
@@ -318,6 +322,7 @@ def save_settings(settings: AppSettings, path: str | Path | None = None) -> None
                 "font_color": settings.font_color,
                 "auto_contrast": settings.auto_contrast,
                 "show_analysis_graph": settings.show_analysis_graph,
+                "send_diagnostics": settings.send_diagnostics,
             },
             indent=2,
             ensure_ascii=False,

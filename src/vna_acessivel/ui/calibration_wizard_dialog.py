@@ -599,6 +599,17 @@ class CalibrationAssistantDialog(wx.Dialog):
                 else:
                     message = wizard.save()
             except Exception as exc:
+                import traceback
+
+                try:
+                    self.frame.controller.report_error(
+                        "calibration_error",
+                        "calibration.assistant",
+                        f"Erro no passo {kind.label}: {exc}",
+                        traceback.format_exc(),
+                    )
+                except Exception:
+                    pass
                 wx.CallAfter(self._step_failed, kind, str(exc))
             else:
                 wx.CallAfter(self._step_done, kind, message)

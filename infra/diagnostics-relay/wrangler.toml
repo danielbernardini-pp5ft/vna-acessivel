@@ -1,0 +1,19 @@
+name = "vna-acessivel-diagnostics"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+GITHUB_REPO_ANDROID = "danielbernardini-pp5ft/vna-acessivel-android"
+GITHUB_REPO_WINDOWS = "danielbernardini-pp5ft/vna-acessivel"
+# GitHub App AntennaLab Diagnostics, já instalado nos dois repositórios do VNA.
+GITHUB_APP_ID = "6454314"
+GITHUB_INSTALLATION_ID = "199117950"
+ISSUE_LABELS = "diagnostics"
+RATE_LIMIT_MAX = "40"
+
+# A chave privada do GitHub App NUNCA fica neste arquivo.
+# Configure com: wrangler secret put GITHUB_APP_PRIVATE_KEY
+[[kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "e91b03a8050c4714a2ffb791e5331172"

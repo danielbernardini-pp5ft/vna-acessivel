@@ -134,6 +134,29 @@ class SettingsPanel(wx.Panel):
         box.Add(grid, 0, wx.EXPAND | wx.ALL, 8)
         main.Add(box, 0, wx.EXPAND | wx.ALL, 12)
 
+        diag_box_ctrl = wx.StaticBox(self, label="Diagnóstico e relatórios")
+        diag_box = wx.StaticBoxSizer(diag_box_ctrl, wx.VERTICAL)
+        self.send_diagnostics_check = wx.CheckBox(
+            diag_box_ctrl,
+            label="Enviar relatórios de erro automaticamente para o GitHub (recomendado)",
+            name="Enviar relatórios de erro automaticamente",
+        )
+        self.send_diagnostics_check.SetName("Enviar relatórios de erro automaticamente")
+        self.send_diagnostics_check.SetValue(bool(self.frame.settings.send_diagnostics))
+        diag_box.Add(self.send_diagnostics_check, 0, wx.ALL, 8)
+        diag_note = wx.StaticText(
+            diag_box_ctrl,
+            label=(
+                "Os relatórios incluem versão, sistema, trocas de protocolo e "
+                "pilha de erro. Tokens, senhas, e-mails e caminhos pessoais são "
+                "removidos antes do envio. Relatórios ficam guardados no PC se "
+                "não houver conexão."
+            ),
+        )
+        diag_note.Wrap(680)
+        diag_box.Add(diag_note, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        main.Add(diag_box, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
+
         self.save_button = wx.Button(
             self,
             label="Aplicar e salvar",
@@ -193,4 +216,5 @@ class SettingsPanel(wx.Panel):
             font_color=font_color,
             auto_contrast=self.auto_contrast_check.GetValue(),
             show_analysis_graph=self.graph_check.GetValue(),
+            send_diagnostics=self.send_diagnostics_check.GetValue(),
         )

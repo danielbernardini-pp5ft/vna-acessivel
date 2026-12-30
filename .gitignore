@@ -31,3 +31,6 @@ settings.json
 *.s2p
 *.csv
 *.txt
+
+infra/diagnostics-relay/.wrangler/
+infra/diagnostics-relay/node_modules/

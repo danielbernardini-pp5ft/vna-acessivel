@@ -41,6 +41,10 @@ class ToolsPanel(wx.Panel):
             "Cartão microSD: use o botão abaixo para listar, baixar e excluir "
             "arquivos. O console USB do firmware 1.2.44 não tem sd_write; para "
             "salvar, abrir ou carregar .cal, use o menu SD CARD do NanoVNA.\n\n"
+            "Diagnóstico e relatórios: o envio automático de relatórios de erro "
+            "fica ligado por padrão e pode ser alterado nas Configurações. Use o "
+            "botão abaixo ou Ferramentas > Diagnóstico e relatórios de erro para "
+            "ver os relatórios e enviar os pendentes.\n\n"
             "TDR para cabos: exige dados complexos em frequência, largura de banda "
             "adequada e processamento validado.\n\n"
             "Bluetooth/BLE: recurso experimental futuro, com módulo externo e "
@@ -66,4 +70,14 @@ class ToolsPanel(wx.Panel):
             wx.EVT_BUTTON, lambda event: self.frame.open_sd_card_dialog()
         )
         main.Add(self.sd_button, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
+        self.diagnostics_button = wx.Button(
+            self,
+            label="Diagnóstico e relatórios de erro",
+            name="Abrir diagnóstico e relatórios de erro",
+        )
+        self.diagnostics_button.SetName("Abrir diagnóstico e relatórios de erro")
+        self.diagnostics_button.Bind(
+            wx.EVT_BUTTON, lambda event: self.frame.open_diagnostics_dialog()
+        )
+        main.Add(self.diagnostics_button, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
         self.SetSizer(main)

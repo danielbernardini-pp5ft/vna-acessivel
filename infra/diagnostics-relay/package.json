@@ -1,0 +1,12 @@
+{
+  "name": "vna-acessivel-diagnostics-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker que recebe relatórios do VNA Acessível e abre issues no GitHub via GitHub App.",
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}

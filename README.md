@@ -10,7 +10,7 @@ Oferecer uma forma simples e acessível de usar um analisador de antenas NanoVNA
 
 - **NanoVNA-H4**, firmware 1.2.44, validado em hardware real.
 - **NanoVNA-H, NanoVNA-F V2 e NanoVNA-F V3** com firmware de console de texto: compatíveis pelo protocolo (`info`, `help`, `scan`, `sweep`, `frequencies` e `data`), mas não validados em hardware real neste projeto. A faixa de frequência é lida do `info`; os recursos de calibração, bateria e cartão SD são detectados no `help` do firmware.
-- **NanoVNA-F original**: suporte implementado e testado em simulador fiel ao firmware de protocolo, ainda sem validação em hardware físico. Esse console não tem `info`, `version`, `help` útil, `scan`, `vbat` nem cartão SD; usa **101 pontos fixos**, `sweep início fim` (sem quantidade de pontos), imprime `usage:` mesmo ao aplicar a faixa e responde `Command not recognised.` em `info`/`version`/`SN`. O modelo é reconhecido pelo fingerprint do protocolo (sem `info`/`help`, `sweep` com 101 pontos), mesmo quando o nome USB é genérico. Antes de cada varredura e coleta de calibração o programa pausa a varredura contínua, força uma varredura nova, espera a atualização dos dados e retoma. Use 101 pontos nas varreduras e na calibração.
+- **NanoVNA-F original**: suporte implementado e testado em simulador fiel ao firmware de protocolo, ainda sem validação em hardware físico. Esse console não tem `info`, `version`, `scan`, `vbat` nem cartão SD; `help` lista os comandos disponíveis (inclui `pause`, `resume`, `sweep`, `data`, `cal`, sem `scan`), usa **101 pontos fixos**, `sweep início fim` (sem quantidade de pontos), imprime `usage:` mesmo ao aplicar a faixa e responde `Command not recognised.` em `info`/`version`/`SN`. O modelo e o firmware são reconhecidos pelo fingerprint do protocolo (help sem `scan`, `sweep` com 101 pontos), mesmo quando o nome USB é genérico; o firmware aparece como `original (sem comando version)`. Antes de cada varredura e coleta de calibração o programa pausa a varredura contínua, força uma varredura nova, espera a atualização dos dados e retoma. Use 101 pontos nas varreduras e na calibração.
 - **Não suportados:** modelos que usam protocolo binário, como **NanoVNA V2, V2 Plus, V2 Plus4, V2 Plus4 Pro, S-A-A-2/SAA-2N, LiteVNA e VNA6000**. Nesses modelos o programa mostra uma mensagem explicativa ao tentar conectar.
 - Comunicação por USB serial (por exemplo, `COM5`). O campo de porta aceita qualquer porta `COM1` a `COM256` digitada manualmente, mesmo que a lista do Windows mostre uma porta antiga como `COM3`.
 - Também inclui um **simulador** interno para testes sem aparelho (`--sim`).
@@ -116,6 +116,17 @@ Também é possível listar as portas pelo diagnóstico:
 ```powershell
 python -m vna_acessivel.diagnostics --list
 ```
+
+## Relatórios automáticos de erro (diagnóstico)
+
+O aplicativo envia relatórios de erro automaticamente para o GitHub, igual ao AntennaLab/Nanolab. A opção **Enviar relatórios de erro automaticamente** já vem **ligada** por padrão e pode ser desligada em **Configurações**.
+
+- Cada relatório inclui versão, sistema, aparelho/conexão, últimas trocas de protocolo com o NanoVNA, eventos recentes e pilha de erro. Tokens, senhas, e-mails e caminhos pessoais são removidos antes do envio.
+- Os relatórios são guardados em `%LOCALAPPDATA%\VNAAcessivel\diagnostics`. Se não houver conexão, ficam pendentes e são reenviados depois.
+- O Worker `vna-acessivel-diagnostics` recebe os relatórios e cria uma issue com o rótulo `diagnostics` em `danielbernardini-pp5ft/vna-acessivel`.
+- Para ver, gerar um relatório manual com prévia, enviar pendentes ou apagar relatórios locais, use **Ferramentas > Diagnóstico e relatórios de erro...** ou o botão equivalente na aba Ferramentas.
+- Para baixar e analisar as issues: `cd tools/diagnostics && npm install && npm run fetch` (ou `node fetch-reports.mjs`). Os arquivos ficam em `D:\nanovna\relatorios-diagnostico` por padrão.
+- O endereço do serviço pode ser trocado no build com a variável `VNA_ACESSIVEL_DIAGNOSTICS_URL`.
 
 ## Atualização automática
 
