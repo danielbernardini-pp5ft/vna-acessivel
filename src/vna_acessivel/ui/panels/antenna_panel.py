@@ -9,15 +9,22 @@ from ...application.analysis import format_analysis, format_comparison
 from ...domain.calculations import min_swr_point, sort_points, swr_from_gamma
 from ...domain.formatting import format_measurement_summary, format_swr
 from ..analysis_graph import AnalysisGraphPanel
-from ..util import copy_text, parse_mhz, wrap_text_for_control
+from ..util import (
+    apply_display_to_window,
+    copy_text,
+    parse_mhz,
+    wrap_text_for_control,
+)
 
 if TYPE_CHECKING:
     from ..main_frame import MainFrame
 
 
-class AntennaPanel(wx.Panel):
+class AntennaPanel(wx.ScrolledWindow):
     def __init__(self, parent: wx.Window, frame: "MainFrame") -> None:
-        super().__init__(parent)
+        super().__init__(parent, style=wx.VSCROLL | wx.HSCROLL)
+        self.SetName("Painel de análise de antena")
+        self.SetScrollRate(0, 12)
         self.frame = frame
         self._analysis_result = None
         self._build()
@@ -69,32 +76,12 @@ class AntennaPanel(wx.Panel):
         form_box.Add(button_row, 0, wx.ALL, 6)
         main.Add(form_box, 0, wx.EXPAND | wx.ALL, 8)
 
-        self.graph_section = wx.Panel(
-            self, name="Seção do gráfico da análise"
-        )
-        graph_box_ctrl = wx.StaticBox(
-            self.graph_section, label="Gráfico da análise (ROE × frequência)"
-        )
-        graph_box = wx.StaticBoxSizer(graph_box_ctrl, wx.VERTICAL)
-        self.graph_description = wx.StaticText(
-            graph_box_ctrl,
-            label="",
-            name="Descrição do gráfico da análise",
-        )
-        self.graph_description.SetName("Descrição do gráfico da análise")
+        # A seção gráfica só é criada quando o usuário habilita os gráficos.
+        self.graph_section: wx.Panel | None = None
+        self.graph_description: wx.StaticText | None = None
+        self.graph: AnalysisGraphPanel | None = None
         self._graph_description_text = ""
-        graph_box.Add(
-            self.graph_description, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 6
-        )
-        self.graph = AnalysisGraphPanel(graph_box_ctrl, self.frame)
-        graph_box.Add(self.graph, 1, wx.EXPAND | wx.ALL, 6)
-        graph_section_sizer = wx.BoxSizer(wx.VERTICAL)
-        graph_section_sizer.Add(graph_box, 1, wx.EXPAND | wx.ALL, 2)
-        self.graph_section.SetSizer(graph_section_sizer)
-        self.graph_section.Show(False)
-        main.Add(
-            self.graph_section, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8
-        )
+        self._graph_wrap_key = None
 
         result_box_ctrl = wx.StaticBox(self, label="Resultado da análise")
         result_box = wx.StaticBoxSizer(result_box_ctrl, wx.VERTICAL)
@@ -114,14 +101,12 @@ class AntennaPanel(wx.Panel):
             "cabos, conectores, montagem e ambiente."
         )
         self.note_text = wx.StaticText(self, label=self._note_raw_text)
-        self._graph_wrap_key = None
         main.Add(self.note_text, 0, wx.ALL, 12)
 
         self.SetSizer(main)
         self.analyze_button.Bind(wx.EVT_BUTTON, self._on_analyze)
         self.compare_button.Bind(wx.EVT_BUTTON, self._on_compare)
         self.copy_button.Bind(wx.EVT_BUTTON, self._on_copy)
-        self.graph_section.Bind(wx.EVT_SIZE, self._on_graph_size)
         self.set_measurement(None)
 
     def set_measurement(self, measurement) -> None:
@@ -145,42 +130,109 @@ class AntennaPanel(wx.Panel):
         event.Skip()
         self.rewrap_text()
 
-    def rewrap_text(self) -> None:
-        width = max(240, self.graph_section.GetClientSize().width - 64)
-        note_width = max(240, self.GetClientSize().width - 40)
-        key = (
-            width,
-            note_width,
-            self.graph_description.GetFont().GetPointSize(),
-            self._graph_description_text,
-            self.note_text.GetFont().GetPointSize(),
+    def _graph_min_height(self) -> int:
+        point_size = max(11, int(self.frame.settings.font_size))
+        return max(210, int(point_size * 11.5 + 20))
+
+    def _ensure_graph_section(self) -> None:
+        if self.graph_section is not None:
+            return
+        section = wx.Panel(self, name="Seção do gráfico da análise")
+        graph_box_ctrl = wx.StaticBox(
+            section, label="Gráfico da análise (ROE × frequência)"
         )
+        graph_box = wx.StaticBoxSizer(graph_box_ctrl, wx.VERTICAL)
+        self.graph_description = wx.StaticText(
+            graph_box_ctrl,
+            label="",
+            name="Descrição do gráfico da análise",
+        )
+        self.graph_description.SetName("Descrição do gráfico da análise")
+        graph_box.Add(
+            self.graph_description,
+            0,
+            wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP,
+            6,
+        )
+        self.graph = AnalysisGraphPanel(graph_box_ctrl, self.frame)
+        self.graph.SetMinSize((-1, self._graph_min_height()))
+        graph_box.Add(self.graph, 1, wx.EXPAND | wx.ALL, 6)
+        graph_section_sizer = wx.BoxSizer(wx.VERTICAL)
+        graph_section_sizer.Add(graph_box, 1, wx.EXPAND | wx.ALL, 2)
+        section.SetSizer(graph_section_sizer)
+        apply_display_to_window(section, self.frame.settings)
+        self.graph_section = section
+        self.main_sizer.Insert(
+            1, section, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8
+        )
+        section.Bind(wx.EVT_SIZE, self._on_graph_size)
+        self._graph_wrap_key = None
+
+    def _destroy_graph_section(self) -> None:
+        if self.graph_section is None:
+            return
+        if self.graph is not None:
+            self.graph.set_data(None)
+        self.main_sizer.Detach(self.graph_section)
+        self.graph_section.Destroy()
+        self.graph_section = None
+        self.graph_description = None
+        self.graph = None
+        self._graph_description_text = ""
+        self._graph_wrap_key = None
+
+    def rewrap_text(self) -> None:
+        note_width = max(240, self.GetClientSize().width - 40)
+        if self.graph_section is not None and self.graph_description is not None:
+            width = max(240, self.GetClientSize().width - 64)
+            key = (
+                width,
+                note_width,
+                self.graph_description.GetFont().GetPointSize(),
+                self._graph_description_text,
+                self.note_text.GetFont().GetPointSize(),
+            )
+        else:
+            width = None
+            key = (
+                None,
+                note_width,
+                self.note_text.GetFont().GetPointSize(),
+            )
         if getattr(self, "_graph_wrap_key", None) == key:
             return
         self._graph_wrap_key = key
-        self.graph_description.SetLabel(
-            wrap_text_for_control(
-                self.graph_description, self._graph_description_text, width
+        if self.graph_description is not None and width is not None:
+            self.graph_description.SetLabel(
+                wrap_text_for_control(
+                    self.graph_description, self._graph_description_text, width
+                )
             )
-        )
         self.note_text.SetLabel(
             wrap_text_for_control(
                 self.note_text, self._note_raw_text, note_width
             )
         )
+        self.Layout()
+        self.FitInside()
 
     def refresh_graph_visibility(self) -> None:
         show = bool(self.frame.settings.show_analysis_graph)
-        self.main_sizer.Show(self.graph_section, show)
-        self.graph_section.Show(show)
         if show:
+            self._ensure_graph_section()
+            if self.graph is not None:
+                self.graph.SetMinSize((-1, self._graph_min_height()))
             self._refresh_graph()
+            if self.graph_section is not None:
+                self.graph_section.Layout()
         else:
-            self.graph.set_data(None)
+            self._destroy_graph_section()
         self.Layout()
-        self.graph_section.Layout()
+        self.FitInside()
 
     def _refresh_graph(self) -> None:
+        if self.graph is None:
+            return
         measurement = self.frame.measurement
         if measurement is None or not measurement.points:
             self._graph_description_text = (

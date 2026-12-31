@@ -13,7 +13,13 @@ PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
 SRC_ROOT = str(Path(__file__).resolve().parents[2] / "src")
 
 # Controles estruturais do Windows/wxPython que não exigem nome acessível próprio.
-STRUCTURAL_CLASSES = ("StatusBar", "TabControl", "TitleBar", "UpDown")
+STRUCTURAL_CLASSES = (
+    "StatusBar",
+    "TabControl",
+    "TitleBar",
+    "UpDown",
+    "Thumb",
+)
 
 
 @pytest.fixture(scope="module")
@@ -152,6 +158,8 @@ def test_shortcut_f5_starts_scan(uia_app):
 
 def test_cancel_button_disabled_when_idle(uia_app):
     app, window = uia_app
+    window.child_window(title="Medição", control_type="TabItem").select()
+    time.sleep(0.5)
     cancel = window.child_window(title="Cancelar (Esc)", control_type="Button")
     assert cancel.is_visible()
     assert not cancel.is_enabled()

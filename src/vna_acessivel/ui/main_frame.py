@@ -16,6 +16,7 @@ from ..devices.base import OperationCancelled
 from ..devices.serial_ports import normalize_serial_port, serial_port_error
 from ..domain.calculations import min_swr_point
 from ..domain.formatting import format_marker, format_swr
+from ..domain.result_fields import normalize_result_fields, selected_fields_summary
 from ..domain.models import (
     FONT_COLOR_KEYS,
     Marker,
@@ -713,6 +714,7 @@ class MainFrame(wx.Frame):
         auto_contrast: bool = True,
         show_analysis_graph: bool = False,
         send_diagnostics: bool | None = None,
+        displayed_result_fields: tuple[str, ...] | None = None,
     ) -> None:
         if not math.isfinite(z0) or z0 <= 0:
             self.show_error("Z0 inválido. Use um número positivo, por exemplo 50.")
@@ -730,6 +732,10 @@ class MainFrame(wx.Frame):
         )
         self.settings.auto_contrast = bool(auto_contrast)
         self.settings.show_analysis_graph = bool(show_analysis_graph)
+        if displayed_result_fields is not None:
+            normalized_fields = normalize_result_fields(displayed_result_fields)
+            if normalized_fields:
+                self.settings.displayed_result_fields = normalized_fields
         if send_diagnostics is not None:
             self.settings.send_diagnostics = bool(send_diagnostics)
             if self.settings.send_diagnostics:
@@ -750,7 +756,8 @@ class MainFrame(wx.Frame):
             f"{self.settings.font_size}, cor {self.settings.font_color}, "
             f"auto-contraste {'ligado' if self.settings.auto_contrast else 'desligado'}, "
             f"gráfico {'ligado' if self.settings.show_analysis_graph else 'desligado'}, "
-            f"relatórios automáticos {'ligados' if self.settings.send_diagnostics else 'desligados'}.",
+            f"campos dos resultados: {selected_fields_summary(self.settings.displayed_result_fields)} "
+            f"Relatórios automáticos {'ligados' if self.settings.send_diagnostics else 'desligados'}.",
             "info",
         )
 
@@ -1092,8 +1099,9 @@ class MainFrame(wx.Frame):
             "5. Use a aba Antenas para analisar menor ROE, frequência-alvo, "
             "largura de banda automática, fator Q estimado, frequência com X = 0, "
             "pico e largura de banda de S21. Em Configurações > Exibição, "
-            "ligue Mostrar gráfico da análise para ver o gráfico simples de "
-            "ROE × frequência na aba Antenas. S21, atraso de grupo e largura de "
+            "ligue Mostrar gráfico da análise (desligado por padrão) para ver o "
+            "gráfico simples de ROE × frequência na aba Antenas. S21, atraso "
+            "de grupo e largura de "
             "banda de S21 só são válidos com calibração de 2 portas na faixa medida.\n"
             "6. Para medir transmissão entre as portas 1 e 2, use a aba S21. "
             "O atraso de grupo aparece nos pontos e marcadores quando há S21.\n"

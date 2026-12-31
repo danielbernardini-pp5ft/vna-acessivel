@@ -198,7 +198,8 @@ def test_settings_apply_updates_display(frame, tmp_path, monkeypatch):
         auto_contrast=True,
         show_analysis_graph=False,
     )
-    assert not frame.antenna_panel.graph_section.IsShown()
+    assert frame.antenna_panel.graph_section is None
+    assert frame.antenna_panel.graph is None
 
 
 def test_display_colors_apply_auto_contrast():

@@ -9,6 +9,7 @@ from ...domain.calculations import (
     nearest_point,
 )
 from ...domain.models import Measurement, SweepPoint
+from ...domain.result_fields import normalize_result_fields
 from ...domain.results_accessibility import (
     CATEGORY_TITLES,
     AccessibleMeasure,
@@ -23,18 +24,20 @@ if TYPE_CHECKING:
 
 
 class ResultsPanel(wx.Panel):
-    COLUMNS = (
-        ("#", 60),
-        ("Frequência (MHz)", 150),
-        ("ROE", 90),
-        ("R (Ω)", 100),
-        ("X (Ω)", 100),
-        ("|Z| (Ω)", 100),
-        ("Ângulo Z (graus)", 120),
-        ("RL (dB)", 100),
-        ("S11 (dB)", 100),
-        ("Fase S11 (graus)", 120),
-        ("Atraso de grupo", 120),
+    TABLE_COLUMNS = (
+        ("frequency", "Frequência (MHz)", 150),
+        ("swr", "ROE", 90),
+        ("resistance", "R (Ω)", 100),
+        ("reactance", "X (Ω)", 100),
+        ("z_magnitude", "|Z| (Ω)", 100),
+        ("z_angle", "Ângulo Z (graus)", 120),
+        ("return_loss", "RL (dB)", 100),
+        ("s11_db", "S11 (dB)", 100),
+        ("s11_phase", "Fase S11 (graus)", 120),
+        ("group_delay", "Atraso de grupo", 120),
+    )
+    COLUMNS = (("#", 60),) + tuple(
+        (label, width) for _key, label, width in TABLE_COLUMNS
     )
 
     def __init__(self, parent: wx.Window, frame: "MainFrame") -> None:
@@ -49,6 +52,7 @@ class ResultsPanel(wx.Panel):
         self.category_headings: dict[str, wx.StaticText] = {}
         self._category_items: dict[str, tuple[AccessibleMeasure, ...]] = {}
         self._active_list: wx.ListBox | None = None
+        self._table_column_keys: tuple[str, ...] = ()
         self._build()
 
     def _build(self) -> None:
@@ -100,6 +104,7 @@ class ResultsPanel(wx.Panel):
             "Título Resumo da medição",
         )
         content.Add(summary_heading, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.summary_heading = summary_heading
         self.summary_list = wx.ListBox(
             self.results_scroll,
             choices=[],
@@ -111,6 +116,8 @@ class ResultsPanel(wx.Panel):
         )
         self._bind_list(self.summary_list)
         self.summary_list.SetMinSize((-1, 128))
+        self.summary_sizer = content
+        self.summary_list_index = len(content.GetChildren()) - 1
         content.Add(
             self.summary_list,
             0,
@@ -118,11 +125,12 @@ class ResultsPanel(wx.Panel):
             8,
         )
 
-        details_heading = self._heading(
+        self.details_heading = self._heading(
             self.results_scroll,
             "Detalhes técnicos",
             "Título Detalhes técnicos",
         )
+        details_heading = self.details_heading
         content.Add(details_heading, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
         details_instruction = wx.StaticText(
             self.results_scroll,
@@ -132,6 +140,7 @@ class ResultsPanel(wx.Panel):
             ),
         )
         details_instruction.SetName("Instruções dos detalhes técnicos")
+        self.details_instruction = details_instruction
         content.Add(
             details_instruction,
             0,
@@ -209,10 +218,52 @@ class ResultsPanel(wx.Panel):
         listbox.Bind(wx.EVT_LISTBOX, self._on_list_selection)
         listbox.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
 
+    def _configure_table_columns(self) -> None:
+        selected = set(
+            normalize_result_fields(
+                getattr(
+                    self.frame.settings,
+                    "displayed_result_fields",
+                    None,
+                )
+            )
+        )
+        keys = tuple(
+            key for key, _label, _width in self.TABLE_COLUMNS if key in selected
+        )
+        if keys == self._table_column_keys:
+            return
+        self.list_ctrl.DeleteAllItems()
+        while self.list_ctrl.GetColumnCount():
+            self.list_ctrl.DeleteColumn(0)
+        self.list_ctrl.InsertColumn(0, "#", width=60)
+        widths = {
+            key: (label, width)
+            for key, label, width in self.TABLE_COLUMNS
+        }
+        for index, key in enumerate(keys, start=1):
+            label, width = widths[key]
+            self.list_ctrl.InsertColumn(index, label, width=width)
+        self._table_column_keys = keys
+
+    def _set_visible(self, window: wx.Window, visible: bool) -> None:
+        if window.IsShown() != visible:
+            window.Show(visible)
+
+    def _hide_result_sections(self) -> None:
+        self._set_visible(self.summary_heading, False)
+        self._set_visible(self.summary_list, False)
+        self._set_visible(self.details_heading, False)
+        self._set_visible(self.details_instruction, False)
+        for key, listbox in self.category_lists.items():
+            self._set_visible(self.category_headings[key], False)
+            self._set_visible(listbox, False)
+
     def populate(self, measurement: Measurement) -> None:
         self.measurement = measurement
         self.view = None
         self.points = list(measurement.points)
+        self._configure_table_columns()
         self.list_ctrl.DeleteAllItems()
         decimals = self.frame.settings.decimal_places
         for index, point in enumerate(self.points):
@@ -225,19 +276,8 @@ class ResultsPanel(wx.Panel):
                 point, measurement.z0, decimals, group_delay
             )
             row = self.list_ctrl.InsertItem(index, str(index + 1))
-            for column, key in (
-                (1, "frequency"),
-                (2, "swr"),
-                (3, "resistance"),
-                (4, "reactance"),
-                (5, "z_magnitude"),
-                (6, "z_angle"),
-                (7, "return_loss"),
-                (8, "s11_db"),
-                (9, "s11_phase"),
-                (10, "group_delay"),
-            ):
-                self.list_ctrl.SetItem(row, column, values[key])
+            for column, key in enumerate(self._table_column_keys, start=1):
+                self.list_ctrl.SetItem(row, column, values.get(key, ""))
         self.summary_list.Set([])
         for listbox in self.category_lists.values():
             listbox.Set([])
@@ -249,6 +289,7 @@ class ResultsPanel(wx.Panel):
         if self.points:
             self.select_index(0, notify=True)
         else:
+            self._hide_result_sections()
             self.frame.set_selected_point(None, "")
         self.results_scroll.FitInside()
         self.Layout()
@@ -294,6 +335,7 @@ class ResultsPanel(wx.Panel):
         self.selected_label.SetLabel("Ponto selecionado: nenhum.")
         self.copy_measure_button.Enable(False)
         self.copy_summary_button.Enable(False)
+        self._hide_result_sections()
         self.frame.set_selected_point(None, "")
         self.results_scroll.FitInside()
         self.Layout()
@@ -310,23 +352,58 @@ class ResultsPanel(wx.Panel):
             if point.s21 is not None
             else None
         )
+        displayed_fields = getattr(
+            self.frame.settings, "displayed_result_fields", None
+        )
         view = build_results_view(
             point,
             self.measurement.z0,
             self.frame.settings.decimal_places,
             group_delay,
+            displayed_fields,
         )
         self.view = view
         self._fill_list(self.summary_list, view.summary)
-        for category in view.categories:
-            listbox = self.category_lists[category.key]
-            self._category_items[category.key] = category.items
-            self._fill_list(listbox, category.items)
-        self.copy_measure_button.Enable(True)
-        self.copy_summary_button.Enable(True)
+        summary_labels = [item.label for item in view.summary]
+        if len(summary_labels) > 1:
+            summary_names = (
+                ", ".join(summary_labels[:-1])
+                + " e "
+                + summary_labels[-1]
+            )
+        elif summary_labels:
+            summary_names = summary_labels[0]
+        else:
+            summary_names = "nenhum campo selecionado"
+        self.summary_list.SetName(
+            f"Resumo da medição: {summary_names}"
+        )
+        self._set_visible(self.summary_heading, bool(view.summary))
+        self._set_visible(self.summary_list, bool(view.summary))
+        categories_by_key = {category.key: category for category in view.categories}
+        for key, listbox in self.category_lists.items():
+            category = categories_by_key.get(key)
+            items = category.items if category is not None else ()
+            self._category_items[key] = items
+            self._fill_list(listbox, items)
+            self._set_visible(self.category_headings[key], bool(items))
+            self._set_visible(listbox, bool(items))
+        has_details = bool(view.categories)
+        self._set_visible(self.details_heading, has_details)
+        self._set_visible(self.details_instruction, has_details)
+        self.copy_measure_button.Enable(bool(view.summary or view.categories))
+        self.copy_summary_button.Enable(bool(view.summary))
+        unit_summary = ""
+        if "frequency" in set(normalize_result_fields(displayed_fields)):
+            unit_summary = compact_table_values(
+                point,
+                self.measurement.z0,
+                self.frame.settings.decimal_places,
+                group_delay,
+            )["frequency"]
+        prefix = f"Ponto {index + 1} de {len(self.points)}"
         self.selected_label.SetLabel(
-            f"Ponto {index + 1} de {len(self.points)} — "
-            f"{view.summary[0].value_with_unit}"
+            f"{prefix} — {unit_summary}" if unit_summary else f"{prefix}."
         )
         # Atualiza os valores sem anunciar cada tecla no NVDA. O leitor lê a
         # medida selecionada apenas quando o usuário navega pelas listas.

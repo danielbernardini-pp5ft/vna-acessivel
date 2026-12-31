@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from .result_fields import DEFAULT_RESULT_FIELDS
+
 SCHEMA_VERSION = 1
 FONT_COLOR_KEYS = ("auto", "black", "white", "yellow", "cyan")
 
@@ -146,3 +148,4 @@ class AppSettings:
     auto_contrast: bool = True
     show_analysis_graph: bool = False
     send_diagnostics: bool = True
+    displayed_result_fields: tuple[str, ...] = DEFAULT_RESULT_FIELDS

@@ -165,6 +165,38 @@ def test_corrupt_settings_returns_defaults(tmp_path):
     assert loaded == AppSettings()
 
 
+def test_graphs_are_disabled_by_default(tmp_path):
+    assert AppSettings().show_analysis_graph is False
+    loaded = load_settings(tmp_path / "nao_existe.json")
+    assert loaded.show_analysis_graph is False
+
+
+def test_old_settings_without_graph_key_keep_graphs_disabled(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"font_size": 12}), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.show_analysis_graph is False
+    assert loaded.font_size == 12
+
+
+def test_existing_enabled_graph_preference_is_preserved(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps({"show_analysis_graph": True}), encoding="utf-8"
+    )
+    loaded = load_settings(path)
+    assert loaded.show_analysis_graph is True
+    save_settings(loaded, path)
+    assert load_settings(path).show_analysis_graph is True
+
+
+def test_graph_preference_round_trips_both_states(tmp_path):
+    for value in (False, True):
+        path = tmp_path / f"settings-{value}.json"
+        save_settings(AppSettings(show_analysis_graph=value), path)
+        assert load_settings(path).show_analysis_graph is value
+
+
 def test_calibration_slot_records_round_trip_and_replace_only_same_slot(
     tmp_path,
 ):

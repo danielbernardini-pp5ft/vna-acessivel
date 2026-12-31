@@ -15,28 +15,18 @@ from .calculations import (
     s21_phase_deg,
 )
 from .models import SweepPoint
+from .result_fields import (
+    CATEGORY_DESCRIPTIONS,
+    CATEGORY_FREQUENCY,
+    CATEGORY_IMPEDANCE_SWR,
+    CATEGORY_S11,
+    CATEGORY_S21,
+    CATEGORY_TITLES,
+    normalize_result_fields,
+)
 
 SUMMARY_TITLE = "Resumo da medição"
 DETAILS_TITLE = "Detalhes técnicos"
-
-CATEGORY_FREQUENCY = "frequency"
-CATEGORY_IMPEDANCE_SWR = "impedance_swr"
-CATEGORY_S11 = "s11"
-CATEGORY_S21 = "s21"
-
-CATEGORY_TITLES = {
-    CATEGORY_FREQUENCY: "Frequência",
-    CATEGORY_IMPEDANCE_SWR: "Impedância e ROE",
-    CATEGORY_S11: "Parâmetros S11",
-    CATEGORY_S21: "Parâmetros S21",
-}
-
-CATEGORY_DESCRIPTIONS = {
-    CATEGORY_FREQUENCY: "Frequência do ponto selecionado na varredura.",
-    CATEGORY_IMPEDANCE_SWR: "Casamento e impedância na Porta 1.",
-    CATEGORY_S11: "Reflexão na Porta 1.",
-    CATEGORY_S21: "Transmissão da Porta 1 para a Porta 2.",
-}
 
 
 def _format_decimal_br(value: float, decimals: int, *, strip: bool = True) -> str:
@@ -210,8 +200,10 @@ def build_results_view(
     z0: float = 50.0,
     decimals: int = 3,
     group_delay_seconds: float | None = None,
+    displayed_fields=None,
 ) -> ResultsView:
     """Monta a visão acessível sem modificar o ponto nem os cálculos."""
+    selected = set(normalize_result_fields(displayed_fields))
     metrics = metrics_for_point(point, z0)
     impedance = metrics.impedance
 
@@ -408,16 +400,33 @@ def build_results_view(
             items=s21_items,
         ),
     )
-    return ResultsView(
-        summary_title=SUMMARY_TITLE,
-        details_title=DETAILS_TITLE,
-        summary=(
+    summary = tuple(
+        item
+        for item in (
             frequency_item,
             swr_item,
             resistance_item,
             reactance_item,
-        ),
-        categories=categories,
+        )
+        if item.key in selected
+    )
+    filtered_categories = tuple(
+        ResultsCategory(
+            key=category.key,
+            title=category.title,
+            description=category.description,
+            items=tuple(
+                item for item in category.items if item.key in selected
+            ),
+        )
+        for category in categories
+        if any(item.key in selected for item in category.items)
+    )
+    return ResultsView(
+        summary_title=SUMMARY_TITLE,
+        details_title=DETAILS_TITLE,
+        summary=summary,
+        categories=filtered_categories,
     )
 
 

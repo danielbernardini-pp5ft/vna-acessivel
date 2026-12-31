@@ -47,7 +47,7 @@ Clones com console de texto podem funcionar se responderem aos mesmos comandos; 
 
 O instalador Windows usa o formato em pasta (`--onedir`), sem extração para a pasta Temp do Windows. Isso evita o erro `Failed to load Python DLL ... python313.dll` causado por antivírus ou bloqueio da pasta temporária. Também há o pacote portátil em ZIP: extraia a pasta e execute `VNA Acessivel.exe` dentro dela (não mova apenas o EXE).
 
-O instalador fica em `dist\VNA-Acessivel-Setup-0.3.5.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
+O instalador fica em `dist\VNA-Acessivel-Setup-0.3.13.exe`. Ao executar, ele instala em `%LOCALAPPDATA%\Programs\VNA Acessivel`, cria os atalhos na Área de Trabalho e no Menu Iniciar e registra o desinstalador em Configurações > Aplicativos. Não exige administrador.
 
 Também é possível baixar o instalador na página de Releases do GitHub:
 https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
@@ -55,7 +55,7 @@ https://github.com/danielbernardini-pp5ft/vna-acessivel/releases
 Para instalar sem interação pela linha de comando:
 
 ```powershell
-& ".\dist\VNA-Acessivel-Setup-0.3.5.exe" /S
+& ".\dist\VNA-Acessivel-Setup-0.3.13.exe" /S
 ```
 
 ### Executável portátil
@@ -106,7 +106,7 @@ Depois de gerar o executável portátil e com o NSIS instalado:
 makensis installer\vna_acessivel.nsi
 ```
 
-O resultado é `dist\VNA-Acessivel-Setup-0.3.5.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
+O resultado é `dist\VNA-Acessivel-Setup-0.3.13.exe` (aproximadamente 16 MB). O script do instalador está em `installer\vna_acessivel.nsi`; ao publicar uma versão nova, atualize `APP_VERSION` em `src\vna_acessivel\__init__.py`, `pyproject.toml` e `installer\vna_acessivel.nsi`.
 
 ## Conexão USB serial
 
@@ -149,7 +149,7 @@ O programa verifica atualizações no GitHub Releases do repositório `danielber
 - Você também pode verificar manualmente pelo menu **Ferramentas > Verificar atualizações...** ou pelo botão **Verificar atualizações** na aba **Ferramentas**.
 - Sem internet ou se a consulta falhar, o programa continua funcionando normalmente e registra o aviso no log.
 - Ao executar pelo código-fonte, a verificação automática não é feita; a verificação manual baixa o instalador, mas não fecha o programa.
-- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.5.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
+- Para publicar uma atualização, crie um Release com tag de versão (ex.: `v0.2.1`) e anexe um arquivo `.exe` com `Setup` no nome (ex.: `VNA-Acessivel-Setup-0.3.13.exe`). Não são necessárias alterações no código para que os clientes encontrem a nova versão.
 
 ## Bateria do NanoVNA
 
@@ -199,7 +199,7 @@ As funções novas do assistente e da recuperação foram testadas no simulador;
 
 - Aba **Medição**: a tela foi simplificada. No topo ficam em destaque **Assistente de calibração** e **Recuperar calibração**; abaixo, apenas Início e Fim em MHz, quantidade de pontos, **Iniciar varredura (F5)** e **Cancelar (Esc)**. Perfis de faixa, centro/span e canal de FM foram removidos desta aba.
 - Aba **Resultados**: resumo, tabela de pontos, pior/melhor ROE e detalhes. Após a varredura, o programa abre esta aba e mostra os valores completos do ponto de menor ROE: frequência, ROE, R, X, |Z|, ângulo de Z, S11, fase de S11, perda de retorno e, quando houver, S21 e atraso de grupo. Use as setas para ver os demais pontos.
-- Aba **Antenas**: análise de ROE em faixas de radioamador e informações úteis para antenas. A análise mostra também as métricas avançadas: largura de banda automática da região contínua com ROE menor ou igual ao limite ao redor da ressonância (início, fim, largura e aviso quando atinge o limite da varredura), fator Q estimado da ressonância (frequência dividida pela largura de banda), frequência interpolada em que a reatância X cruza zero mais próxima da ressonância, pico de ganho de S21 em dB e frequência, largura de banda de -3 dB do S21, Q estimado do S21 e aviso quando essa largura atinge o limite da varredura. Opcionalmente, em **Configurações > Exibição para baixa visão**, é possível ligar o **gráfico simples da análise** (ROE × frequência), com traço grosso, alto contraste, linha de limite, marcação do menor ROE, faixa dentro do limite e descrição textual do gráfico.
+- Aba **Antenas**: análise de ROE em faixas de radioamador e informações úteis para antenas. A análise mostra também as métricas avançadas: largura de banda automática da região contínua com ROE menor ou igual ao limite ao redor da ressonância (início, fim, largura e aviso quando atinge o limite da varredura), fator Q estimado da ressonância (frequência dividida pela largura de banda), frequência interpolada em que a reatância X cruza zero mais próxima da ressonância, pico de ganho de S21 em dB e frequência, largura de banda de -3 dB do S21, Q estimado do S21 e aviso quando essa largura atinge o limite da varredura. Opcionalmente, em **Configurações > Exibição para baixa visão**, é possível ligar o **gráfico simples da análise** (ROE × frequência), desligado por padrão. O gráfico tem traço grosso, alto contraste, linha de limite, marcação do menor ROE, faixa dentro do limite, descrição textual do gráfico e consulta dos valores por mouse: ao posicionar o ponteiro sobre a área do gráfico, o ponto medido mais próximo é destacado e aparece uma caixa com todos os parâmetros disponíveis selecionados em **Campos exibidos nos resultados**, um por linha e em português do Brasil.
 - Aba **Marcadores**: crie marcadores em frequências específicas (atalho `Ctrl+M` no ponto atual). Quando há S21, o detalhe do ponto e do marcador mostra S21 em dB, |S21|, fase de S21 e atraso de grupo (diferença central com vizinhos, diferença simples nas bordas e fase corrigida entre -π e π; só é calculado com S21).
 - Aba **S21**: conecte o dispositivo sob teste entre a porta 1 (entrada) e a porta 2 (saída), informe a faixa, os pontos e pressione **Medir transmissão S21**. O resultado mostra maior e menor transmissão (dB) e uma tabela com frequência, |S21|, dB, fase e atraso de grupo. Use **Copiar resultado S21** para copiar o texto.
 - **Atenção:** S21, atraso de grupo e largura de banda de S21 só são válidos com calibração de 2 portas (THRU + ISOLN) na faixa medida.
@@ -257,6 +257,30 @@ A aba **Resultados** mantém a tabela de pontos e apresenta o ponto selecionado 
 
 Alteração registrada em 30/12/2026: a antiga caixa de texto única de resultados foi substituída por títulos de categoria, listas de medidas e cópia individual. Cálculos, protocolo, comunicação USB e aquisição de dados não foram alterados. Os testes automatizados cobrem organização semântica, formatação brasileira, precisão numérica, nomes acessíveis, navegação por teclado, cópia individual, atualização de valores e resumo/detalhes técnicos. A validação de fala real com NVDA depende do Visualizador de Fala aberto e não foi executada nesta alteração; foram executados os testes de árvore de acessibilidade e de nomes acessíveis com wxPython.
 
+### Campos exibidos nos resultados
+
+Na aba **Configurações**, o botão **Campos exibidos nos resultados** abre uma janela separada com checkboxes organizados em quatro categorias: **Frequência** (Frequência medida), **Impedância e ROE** (ROE, Resistência (R), Reatância (X), Módulo da impedância (|Z|) e Ângulo da impedância), **Parâmetros S11** (S11 em decibéis, Fase de S11 e Perda de retorno) e **Parâmetros S21** (S21 em decibéis, Módulo de S21, Fase de S21 e Atraso de grupo).
+
+- Os checkboxes só aparecem depois de acionar o botão; a tela principal de Configurações mostra apenas o botão, a descrição acessível e um resumo da seleção atual.
+- Cada checkbox tem rótulo visível, nome acessível com a categoria correspondente (`ROE — Impedância e ROE`), estado marcado/desmarcado anunciado pelo leitor de telas e navegação por `Tab` e barra de espaço. Os botões **Marcar todos**, **Desmarcar todos**, **Aplicar seleção** e **Cancelar** também têm nomes acessíveis.
+- Qualquer combinação de campos pode ser escolhida, desde que pelo menos um campo fique marcado. A seleção é guardada em `displayed_result_fields` no `settings.json` e aplicada com **Aplicar e salvar**. Configurações antigas sem esse campo continuam abrindo com todos os campos marcados.
+- Os campos desmarcados deixam de aparecer na tabela de pontos, no **Resumo da medição** e nos **Detalhes técnicos**. Categorias sem nenhum campo marcado ficam ocultas. Se nenhum campo do resumo estiver marcado (por exemplo, mostrando apenas S11), a seção de resumo fica oculta e o botão de copiar resumo fica desabilitado.
+- Os cálculos, os valores numéricos e os formatos brasileiros não mudam ao ocultar campos; apenas a apresentação é filtrada. Os dados completos da medição continuam preservados internamente.
+
+Alteração registrada em 30/12/2026: seleção de campos por categorias, persistência no `settings.json`, filtro da tabela/Resumo/Detalhes e identificação acessível dos controles. Os testes automatizados cobrem catálogo de campos, combinações, persistência, valores antigos do arquivo, estado dos checkboxes, validação de seleção vazia, nomes acessíveis, filtragem das listas e colunas da tabela e atualização ao trocar a frequência. O diálogo e a tela de Configurações foram verificados em layout simulado com wxPython; a leitura real com NVDA não foi executada.
+
+### Gráfico acessível
+
+Os gráficos são destinados a usuários com baixa visão que não usam leitor de tela. Usuários cegos podem manter os gráficos desligados e usar a apresentação textual dos resultados. Não há navegação dos pontos do gráfico por teclado nem anúncio automático de valores pelo leitor de telas.
+
+O gráfico de ROE × frequência da aba **Antenas** fica **desligado por padrão**: instalações novas, configurações sem a preferência e configurações antigas começam com ele desmarcado. Se o arquivo já tiver `show_analysis_graph` como `true`, a escolha do usuário é preservada. Enquanto o gráfico estiver desligado, nenhum controle de gráfico é criado, nenhum espaço vazio fica reservado e nenhuma atualização gráfica é executada; os resultados textuais e o restante da interface continuam funcionando.
+
+Quando o usuário liga o gráfico, a seção é criada sob demanda. Ela usa as configurações visuais de acessibilidade: tamanho da fonte, cor da fonte, alto contraste e auto-contraste são aplicados ao fundo, aos eixos, aos rótulos e à caixa de consulta, sem alterar as preferências salvas. O título, a descrição e os valores dos eixos acompanham o tamanho da fonte; a altura mínima do gráfico cresce com a fonte para manter os rótulos legíveis. A curva de ROE é sólida e grossa; a linha de limite é tracejada curta; a linha da frequência-alvo é tracejada longa; a faixa dentro do limite, o menor ROE e o ponto sob o mouse têm marcação e contraste próprios.
+
+Ao posicionar o mouse sobre a área do gráfico, o ponto medido mais próximo é destacado com um círculo e uma caixa de alto contraste mostra todos os parâmetros selecionados em **Campos exibidos nos resultados** que estão disponíveis naquela frequência, um por linha (por exemplo: `Frequência: 144 MHz.`, `ROE: 1,35 para 1.`, `Resistência: 48,5 ohms.`, `S11: menos 15,2 decibéis.`). Os valores vêm do ponto medido real; não há interpolação apresentada como medição. Campos sem dados, como S21 quando a medição não tem S21, são omitidos. A caixa é atualizada quando o cursor muda de ponto e é apagada ao sair da área do gráfico.
+
+Alteração registrada em 31/12/2026: gráfico sob demanda e desligado por padrão, consulta por mouse com todos os campos selecionados, integração com fonte, cores e contraste e ajuste dos testes de automação. Cálculos, aquisição e comunicação com o NanoVNA não foram alterados. O desenho do gráfico e a caixa de consulta foram executados em uma janela wxPython real no simulador, sem erro; não foi feita inspeção visual por captura de tela, nem validação real de fala com NVDA, nem teste em NanoVNA físico.
+
 ### Exibição para baixa visão
 
 Na aba **Configurações**, o grupo **Exibição para baixa visão** oferece:
@@ -264,7 +288,7 @@ Na aba **Configurações**, o grupo **Exibição para baixa visão** oferece:
 - **Tamanho da fonte:** de 8 a 36.
 - **Cor da fonte:** automática do sistema, preta, branca, amarela ou ciano.
 - **Auto-contraste:** escolhe fundo claro ou escuro para manter o contraste da leitura quando uma cor de fonte é escolhida.
-- **Mostrar gráfico simples da análise na aba Antenas:** liga ou desliga o gráfico de ROE × frequência. O gráfico tem traço grosso, linha de limite, marcação do menor ROE, faixa dentro do limite, destino opcional e uma descrição textual ao lado para leitores de tela.
+- **Mostrar gráfico simples da análise na aba Antenas:** liga ou desliga o gráfico de ROE × frequência; o padrão é desmarcado. O gráfico tem traço grosso, linha de limite, marcação do menor ROE, faixa dentro do limite, destino opcional, uma descrição textual ao lado e consulta por mouse de todos os campos selecionados disponíveis, em linhas individuais. O fundo, os eixos, os rótulos e a caixa de consulta seguem fonte, cor e auto-contraste; o auto-contraste não altera as preferências salvas.
 
 As opções são salvas em `%APPDATA%\VNAAcessivel\settings.json` e aplicadas ao iniciar e ao pressionar **Aplicar e salvar**.
 
@@ -305,7 +329,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Cobertura atual: **294 testes coletados**. Incluem:
+Cobertura atual: **318 testes coletados**. Incluem:
 
 - atualização automática (comparação de versões, escolha do instalador, download com verificação de tamanho e SHA-256, script de instalação silenciosa e diálogo acessível);
 - cálculos de ROE, impedância, S11, S21, atraso de grupo, X = 0, largura de banda automática, fator Q, pico e largura de -3 dB de S21;
@@ -315,7 +339,8 @@ Cobertura atual: **294 testes coletados**. Incluem:
 - calibração, faixa de varredura, assistente guiado OSL e OSL+THRU+ISOLN, validação de sinalizadores, conferência com LOAD e registro persistente por slot;
 - persistência JSON, registro de calibração e exportações CSV, TXT e Touchstone;
 - controlador, análise de antenas e marcadores;
-- acessibilidade da interface, incluindo a organização semântica dos resultados, formatação brasileira, cópia individual e navegação por teclado;
+- acessibilidade da interface, incluindo a organização semântica dos resultados, formatação brasileira, cópia individual, navegação por teclado, seleção de campos exibidos e consulta de valores no gráfico por mouse;
+- testes de gráfico desligado por padrão, criação sob demanda, preferência de gráfico preservada e consulta por mouse com os campos selecionados;
 - testes com leitor de tela NVDA e Visualizador de Fala (podem ser pulados se o Visualizador de Fala não estiver aberto);
 - automação de interface com pywinauto.
 

@@ -17,6 +17,10 @@ from ..domain.models import (
     SweepConfig,
     SweepPoint,
 )
+from ..domain.result_fields import (
+    DEFAULT_RESULT_FIELDS,
+    normalize_result_fields,
+)
 
 SETTINGS_FILENAME = "settings.json"
 CALIBRATION_SLOTS_FILENAME = "calibration_slots.json"
@@ -204,6 +208,13 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         send_diagnostics = data.get("send_diagnostics", True)
         if not isinstance(send_diagnostics, bool):
             send_diagnostics = True
+        raw_result_fields = data.get("displayed_result_fields")
+        if isinstance(raw_result_fields, list):
+            displayed_result_fields = normalize_result_fields(raw_result_fields)
+        else:
+            displayed_result_fields = DEFAULT_RESULT_FIELDS
+        if not displayed_result_fields:
+            displayed_result_fields = DEFAULT_RESULT_FIELDS
         return AppSettings(
             decimal_places=decimal_places,
             z0=z0,
@@ -214,6 +225,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             auto_contrast=auto_contrast,
             show_analysis_graph=show_graph,
             send_diagnostics=send_diagnostics,
+            displayed_result_fields=displayed_result_fields,
         )
     except (OSError, ValueError, TypeError, AttributeError):
         return AppSettings()
@@ -323,6 +335,9 @@ def save_settings(settings: AppSettings, path: str | Path | None = None) -> None
                 "auto_contrast": settings.auto_contrast,
                 "show_analysis_graph": settings.show_analysis_graph,
                 "send_diagnostics": settings.send_diagnostics,
+                "displayed_result_fields": list(
+                    normalize_result_fields(settings.displayed_result_fields)
+                ),
             },
             indent=2,
             ensure_ascii=False,
